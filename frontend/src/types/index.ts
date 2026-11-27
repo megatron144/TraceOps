@@ -1,0 +1,52 @@
+export type SourceMode = "KB" | "WEB" | "HYBRID" | "DIRECT" | "ABSTAIN";
+
+export interface Citation {
+  id: string;
+  title: string;
+  source: string;
+  origin: "kb" | "web";
+  url?: string | null;
+  score?: number | null;
+  snippet: string;
+}
+
+export interface TraceStep {
+  node: string;
+  status: "started" | "completed" | "skipped" | "error";
+  latency_ms: number;
+  details: Record<string, unknown>;
+}
+
+export interface ChatMessage {
+  id: string;
+  role: "user" | "assistant";
+  content: string;
+  sourceMode?: SourceMode;
+  citations?: Citation[];
+  trace?: TraceStep[];
+  rewrittenQueries?: string[];
+  cached?: boolean;
+  latencyMs?: number;
+  isStreaming?: boolean;
+}
+
+export interface JobStatus {
+  job_id: string;
+  filename: string;
+  status: "queued" | "processing" | "completed" | "failed";
+  chunks_total: number;
+  chunks_inserted: number;
+  chunks_skipped_dedup: number;
+  error?: string | null;
+  updated_at?: string | null;
+}
+
+export interface HealthStatus {
+  status: "healthy" | "degraded";
+  mongodb: "connected" | "disconnected";
+  redis: "connected" | "disconnected";
+  groq_configured: boolean;
+  tavily_configured: boolean;
+  embedding_provider: string;
+}
+

@@ -1,0 +1,1 @@
+{"root":["./src/app.tsx","./src/main.tsx","./src/vite-env.d.ts","./src/components/chatwindow.tsx","./src/components/frontpage.tsx","./src/components/ingestmodal.tsx","./src/components/stagedetailpage.tsx","./src/components/traceinspector.tsx","./src/data/stages.ts","./src/types/index.ts"],"version":"5.9.3"}

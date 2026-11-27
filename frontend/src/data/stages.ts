@@ -1,0 +1,244 @@
+export interface StageExample {
+  prompt: string;
+  reason: string;
+  outcome: string;
+}
+
+export interface StageDetail {
+  id: string;
+  stepNumber: string;
+  title: string;
+  subtitle: string;
+  summary: string;
+  howItWorks: string[];
+  technicalSpecs: { label: string; value: string }[];
+  triggerConditions: string[];
+  examples: StageExample[];
+}
+
+export const STAGES: Record<string, StageDetail> = {
+  ingestion: {
+    id: "ingestion",
+    stepNumber: "01",
+    title: "Ingest & Deduplicate",
+    subtitle: "arq Worker + Redis Queue · AST / MD / PDF Parsing",
+    summary:
+      "Asynchronously parses uploaded runbooks, architecture docs, PDFs, and source code into semantic chunks, deduplicates via SHA-256 content hashes, and stores 384-dim embeddings in MongoDB Atlas.",
+    howItWorks: [
+      "Files uploaded via POST /api/ingest are queued into Redis as background jobs for the arq worker.",
+      "Format-specific parsers split Markdown by headings, PDFs by page/paragraph, and Python/JS/TS files by AST symbols (functions, classes).",
+      "Each chunk is hashed with SHA-256; existing hashes in MongoDB are skipped to prevent duplicate embeddings on re-ingestion.",
+      "Unique chunks are embedded with all-MiniLM-L6-v2 (384 dimensions) and upserted into the knowledge_chunks collection.",
+    ],
+    technicalSpecs: [
+      { label: "Queue & Worker", value: "Redis + arq (async background jobs)" },
+      { label: "Supported Formats", value: ".md, .pdf, .txt, .py, .ts, .tsx, .js, .jsx" },
+      { label: "Deduplication", value: "SHA-256 content hash check" },
+      { label: "Embedding Model", value: "sentence-transformers/all-MiniLM-L6-v2 (384-dim)" },
+    ],
+    triggerConditions: [
+      "Triggered when a user uploads files through the Ingest Docs modal or calls POST /api/ingest.",
+      "Job progress (queued → processing → completed/failed) is polled via GET /api/jobs/{job_id}.",
+    ],
+    examples: [
+      {
+        prompt: "How do we drain BullMQ/arq worker queue backlogs?",
+        reason: "Queries operational runbook knowledge previously ingested into MongoDB Atlas.",
+        outcome: "Retrieves the ingested worker runbook chunks with SHA-256 verified provenance.",
+      },
+      {
+        prompt: "What NGINX annotations are needed for /api/chat/stream SSE?",
+        reason: "Matches configuration snippets from ingested internal deployment docs.",
+        outcome: "Returns exact proxy_buffering and timeout annotations from your knowledge base.",
+      },
+    ],
+  },
+  router: {
+    id: "router",
+    stepNumber: "02",
+    title: "Route Query",
+    subtitle: "LangGraph StateGraph · Entry & Intent Classification",
+    summary:
+      "The entry node of the LangGraph StateGraph classifies every incoming query into one of three paths: internal knowledge base retrieval, direct conversational response, or immediate external web search.",
+    howItWorks: [
+      "Receives the user query and recent conversation history (up to 6 turns) at graph START.",
+      "Evaluates whether the question targets internal runbooks/codebases (internal_kb), general chitchat/greetings (direct), or explicitly live/external topics (external_web).",
+      "Conditional edge route_after_router dispatches execution to hybrid_retrieve, direct_answer, or tavily_search.",
+    ],
+    technicalSpecs: [
+      { label: "Graph Node", value: "router_node → route_after_router" },
+      { label: "Routes", value: "internal_kb | direct | external_web" },
+      { label: "Framework", value: "LangGraph StateGraph" },
+      { label: "State Tracked", value: "query, history, source_filter, trace" },
+    ],
+    triggerConditions: [
+      "Executes on every non-cached user query entering /api/chat/stream.",
+      "Routes directly to direct_answer for greetings/meta questions, skipping retrieval latency.",
+      "Routes to tavily_search immediately when the query explicitly asks for live external news or current releases.",
+    ],
+    examples: [
+      {
+        prompt: "How do I mitigate Redis connection exhaustion in production?",
+        reason: "Classified as internal_kb because it references production incident runbooks.",
+        outcome: "Dispatches to hybrid_retrieve for Vector + BM25 search.",
+      },
+      {
+        prompt: "What is the latest stable FastAPI release and Python support?",
+        reason: "Classified as external_web because it asks for the latest external release.",
+        outcome: "Routes directly to tavily_search without wasting an internal KB lookup.",
+      },
+    ],
+  },
+  hybrid_retrieve: {
+    id: "hybrid_retrieve",
+    stepNumber: "03",
+    title: "Hybrid Retrieve & Rerank",
+    subtitle: "MongoDB Atlas Vector + BM25 · RRF + Cross-Encoder",
+    summary:
+      "Runs dense vector similarity search and Atlas BM25 lexical search in parallel, fuses rankings via Reciprocal Rank Fusion (RRF), and reranks the top 15 candidates down to the top 4 using a Cross-Encoder.",
+    howItWorks: [
+      "Embeds the user query into a 384-dim vector using all-MiniLM-L6-v2.",
+      "Executes Atlas Vector Search (cosine similarity) and Atlas Search BM25 text search concurrently.",
+      "Combines both ranked lists using Reciprocal Rank Fusion: RRF(d) = 1/(60 + rank_vector) + 1/(60 + rank_bm25).",
+      "Passes the top-15 fused candidates through cross-encoder/ms-marco-MiniLM-L-6-v2 to select the top-4 highest-signal chunks.",
+    ],
+    technicalSpecs: [
+      { label: "Vector Index", value: "vector_index (384-dim, cosine)" },
+      { label: "Text Index", value: "text_index (BM25 on text, title, source)" },
+      { label: "Fusion Formula", value: "Reciprocal Rank Fusion (k = 60)" },
+      { label: "Reranker", value: "ms-marco-MiniLM-L-6-v2 (top-15 → top-4)" },
+    ],
+    triggerConditions: [
+      "Triggered whenever router_node classifies a query as internal_kb.",
+      "Combines semantic meaning (Vector) with exact error codes, CLI flags, and symbols (BM25).",
+    ],
+    examples: [
+      {
+        prompt: "How do I mitigate Redis connection exhaustion in production?",
+        reason: "Needs both semantic concepts (connection exhaustion) and exact commands (INFO clients).",
+        outcome: "Fuses Vector + BM25 hits and surfaces the top-4 runbook chunks.",
+      },
+      {
+        prompt: "What NGINX annotations are needed for /api/chat/stream SSE?",
+        reason: "Exact path /api/chat/stream benefits from BM25 while SSE streaming matches Vector.",
+        outcome: "RRF + Cross-Encoder ranks the exact NGINX ingress snippet first.",
+      },
+    ],
+  },
+  grader: {
+    id: "grader",
+    stepNumber: "04",
+    title: "Grade Evidence",
+    subtitle: "Groq LLM · Sufficiency & Relevance Verification",
+    summary:
+      "An LLM evidence grader inspects the top-4 reranked chunks (or Tavily web results) to verify whether they actually contain enough grounded information to answer the user's question.",
+    howItWorks: [
+      "kb_grader_node evaluates the top-4 internal chunks against the original query using structured output.",
+      "If sufficient=true, route_after_kb_grader advances straight to kb_generator for a KB-cited answer.",
+      "If sufficient=false, route_after_kb_grader triggers query_rewriter to reformulate the query for external web search.",
+      "Similarly, web_grader_node grades Tavily results and either proceeds to web_hybrid_generator, retries query_rewriter (up to max_retries), or abstains.",
+    ],
+    technicalSpecs: [
+      { label: "Graph Nodes", value: "kb_grader_node & web_grader_node" },
+      { label: "Decision Output", value: "sufficient: boolean + rationale" },
+      { label: "On Sufficient", value: "kb_generator or web_hybrid_generator" },
+      { label: "On Insufficient", value: "query_rewriter (with max_retries guard)" },
+    ],
+    triggerConditions: [
+      "Always executes immediately after hybrid_retrieve (kb_grader) and tavily_search (web_grader).",
+      "Acts as the anti-hallucination gate: prevents generating answers from weak or off-topic chunks.",
+    ],
+    examples: [
+      {
+        prompt: "How do we perform a fast Kubernetes rollback for opsgraph-api?",
+        reason: "Internal docs contain the exact kubectl rollout undo steps.",
+        outcome: "kb_grader marks sufficient=true and routes to kb_generator.",
+      },
+      {
+        prompt: "What is the latest CVE affecting OpenSSL 3.x this month?",
+        reason: "Internal KB has no recent CVE records.",
+        outcome: "kb_grader marks sufficient=false and triggers query_rewriter → tavily_search.",
+      },
+    ],
+  },
+  tavily: {
+    id: "tavily",
+    stepNumber: "05",
+    title: "Tavily Web Search",
+    subtitle: "Query Rewriter + Live Web Fallback",
+    summary:
+      "When internal documentation is missing or insufficient—or when a query explicitly requires live external information—TraceOps rewrites the query for search precision and queries Tavily for up-to-date web evidence.",
+    howItWorks: [
+      "If kb_grader_node (or web_grader_node on retry) marks evidence insufficient, query_rewriter_node reformulates the prompt into a concise, keyword-optimized search query.",
+      "tavily_search_node calls the Tavily Search API with the rewritten query to fetch live, high-signal web snippets and URLs.",
+      "web_grader_node verifies the fetched web snippets; if sufficient, web_hybrid_generator synthesizes the answer with clickable web citations.",
+      "If still insufficient after max_retries, the graph safely routes to abstain_node rather than guessing.",
+    ],
+    technicalSpecs: [
+      { label: "Graph Nodes", value: "query_rewriter → tavily_search → web_grader" },
+      { label: "Search Provider", value: "Tavily Live Web Search API" },
+      { label: "Retry Guard", value: "Bounded by settings.max_retries" },
+      { label: "Source Mode", value: "WEB or HYBRID (with external URLs)" },
+    ],
+    triggerConditions: [
+      "Trigger 1 (Direct): router_node classifies the query as external_web (e.g., latest framework releases, live CVEs, external cloud status).",
+      "Trigger 2 (Fallback): kb_grader_node returns sufficient=false because internal MongoDB Atlas docs do not cover the question.",
+      "Trigger 3 (Retry): web_grader_node returns sufficient=false and retry_count < max_retries, triggering query_rewriter again.",
+    ],
+    examples: [
+      {
+        prompt: "What is the latest stable FastAPI release and Python support?",
+        reason: "Requires live, up-to-date release information not stored in static internal runbooks.",
+        outcome: "Triggers tavily_search directly and returns cited FastAPI release notes.",
+      },
+      {
+        prompt: "What are the newest LangGraph 0.3 breaking changes for StateGraph?",
+        reason: "Internal KB lacks external library changelogs, so kb_grader fails over to query_rewriter + Tavily.",
+        outcome: "Rewrites query, fetches official LangGraph docs via Tavily, and cites URLs.",
+      },
+      {
+        prompt: "Compare our internal Redis timeout settings with Redis 7.4 official defaults",
+        reason: "Internal KB covers your settings, while Tavily supplies current Redis 7.4 defaults.",
+        outcome: "Produces a HYBRID response combining KB chunks and Tavily web citations.",
+      },
+    ],
+  },
+  generation: {
+    id: "generation",
+    stepNumber: "06",
+    title: "Grounded Generation & Streaming",
+    subtitle: "FastAPI SSE + Groq LLM + Verified Citations",
+    summary:
+      "Synthesizes the final markdown response strictly from verified KB and/or Web evidence, streams tokens in real time over Server-Sent Events (SSE), and attaches numbered [1], [2] source citations.",
+    howItWorks: [
+      "kb_generator_node or web_hybrid_generator_node formats the answer using only graded evidence chunks.",
+      "FastAPI's /api/chat/stream endpoint emits structured SSE events: trace (node transitions), token (streaming text), and done (final citations, source_mode, latency_ms).",
+      "Responses are cached in Redis so repeated identical queries return near-instantly with a Cached indicator.",
+    ],
+    technicalSpecs: [
+      { label: "Endpoint", value: "POST /api/chat/stream (Server-Sent Events)" },
+      { label: "SSE Events", value: "trace | token | done | error" },
+      { label: "Source Modes", value: "KB | WEB | HYBRID | DIRECT | ABSTAIN" },
+      { label: "Caching", value: "Redis response cache" },
+    ],
+    triggerConditions: [
+      "Triggered at the terminal node of every successful graph run (kb_generator, web_hybrid_generator, direct_answer, or abstain).",
+    ],
+    examples: [
+      {
+        prompt: "How do I mitigate Redis connection exhaustion in production?",
+        reason: "Streams grounded runbook steps with [1], [2] KB citations and execution latency.",
+        outcome: "Renders markdown tables, code blocks, and Verified Sources cards in Copilot.",
+      },
+    ],
+  },
+};
+
+export const STAGE_ORDER = [
+  "ingestion",
+  "router",
+  "hybrid_retrieve",
+  "grader",
+  "tavily",
+  "generation",
+] as const;

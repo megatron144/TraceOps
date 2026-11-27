@@ -1,0 +1,108 @@
+[
+  {
+    "id": "kb-01",
+    "category": "internal_kb",
+    "question": "What are the symptoms and immediate mitigation for Redis connection exhaustion?",
+    "ground_truth": "Symptoms include READONLY or max number of clients reached errors, p99 latency > 2500ms, and redis_connected_clients > 8500. Mitigate by inspecting INFO clients and CLIENT LIST, rolling back or restarting opsgraph-api, and raising tcp-keepalive to 60 with timeout 300.",
+    "expected_source_mode": "KB"
+  },
+  {
+    "id": "kb-02",
+    "category": "internal_kb",
+    "question": "Should we ever run FLUSHALL in production when Redis hits OOM?",
+    "ground_truth": "Never run FLUSHALL or FLUSHDB in production. Verify maxmemory-policy is allkeys-lru for cache clusters and noeviction for BullMQ/queue clusters.",
+    "expected_source_mode": "KB"
+  },
+  {
+    "id": "kb-03",
+    "category": "internal_kb",
+    "question": "How do we resolve BullMQ or async worker queue backlogs exceeding 5,000 jobs?",
+    "ground_truth": "Inspect worker memory with kubectl top pods, scale opsgraph-worker replicas to 8, drain failed dead-letter jobs via python -m app.ingestion.cli --retry-failed --limit 100, and ensure ARQ_MAX_JOBS=10 and ARQ_JOB_TIMEOUT=300.",
+    "expected_source_mode": "KB"
+  },
+  {
+    "id": "kb-04",
+    "category": "internal_kb",
+    "question": "Which NGINX ingress annotations are required for SSE streaming on /api/chat/stream?",
+    "ground_truth": "Ensure proxy-read-timeout is set to 180 and proxy-buffering is set to off.",
+    "expected_source_mode": "KB"
+  },
+  {
+    "id": "kb-05",
+    "category": "internal_kb",
+    "question": "What should we do if Groq LLM latency degrades past 10s TTFT?",
+    "ground_truth": "Toggle the fallback model via ConfigMap using kubectl set env deployment/opsgraph-api GROQ_MODEL=llama-3.1-8b-instant -n prod-core.",
+    "expected_source_mode": "KB"
+  },
+  {
+    "id": "kb-06",
+    "category": "internal_kb",
+    "question": "How do we perform a fast Kubernetes rollback for opsgraph-api?",
+    "ground_truth": "Check kubectl rollout history deployment/opsgraph-api -n prod-core, run kubectl rollout undo deployment/opsgraph-api -n prod-core, wait for rollout status, and verify /api/health returns 200 OK.",
+    "expected_source_mode": "KB"
+  },
+  {
+    "id": "kb-07",
+    "category": "internal_kb",
+    "question": "How are MongoDB Atlas vector indexes rolled back safely?",
+    "ground_truth": "Never drop vector_index in-place during peak traffic; create vector_index_v2, wait for READY, swap MONGODB_VECTOR_INDEX, then delete the old index.",
+    "expected_source_mode": "KB"
+  },
+  {
+    "id": "kb-08",
+    "category": "internal_kb",
+    "question": "What embedding model and RRF formula does OpsGraph use?",
+    "ground_truth": "OpsGraph uses all-MiniLM-L6-v2 (384-dim) and combines dense vector search with BM25 via RRF_score(d) = 1/(k + rank_vector(d)) + 1/(k + rank_bm25(d)) with k=60, followed by cross-encoder/ms-marco-MiniLM-L-6-v2 reranking top-15 to top-4.",
+    "expected_source_mode": "KB"
+  },
+  {
+    "id": "kb-09",
+    "category": "internal_kb",
+    "question": "How does OpsGraph prevent duplicate chunk embeddings on re-ingestion?",
+    "ground_truth": "Each chunk computes sha256(normalized_text + source) and skips embedding generation and MongoDB upserts if the content_hash already exists.",
+    "expected_source_mode": "KB"
+  },
+  {
+    "id": "kb-10",
+    "category": "internal_kb",
+    "question": "What are the SEV-1 and SEV-2 SLA targets in the incident runbook?",
+    "ground_truth": "SEV-1 has a 15-minute ack and 1-hour mitigation SLA; SEV-2 has a 30-minute ack and 4-hour mitigation SLA.",
+    "expected_source_mode": "KB"
+  },
+  {
+    "id": "web-01",
+    "category": "external_web",
+    "question": "What is the latest stable release of FastAPI and what Python versions does it support?",
+    "ground_truth": "FastAPI supports Python 3.8+ (or 3.9+ in recent 0.115+ releases) with Pydantic v2.",
+    "expected_source_mode": "WEB"
+  },
+  {
+    "id": "web-02",
+    "category": "external_web",
+    "question": "How does MongoDB Atlas $rankFusion work in MongoDB 8.0?",
+    "ground_truth": "MongoDB Atlas $rankFusion combines multiple search pipelines such as $vectorSearch and $search using Reciprocal Rank Fusion directly inside an aggregation stage.",
+    "expected_source_mode": "WEB"
+  },
+  {
+    "id": "web-03",
+    "category": "external_web",
+    "question": "What is the difference between LangGraph StateGraph and MessageGraph?",
+    "ground_truth": "StateGraph manages a typed dictionary or Pydantic state schema across nodes, whereas MessageGraph was a specialized list-of-messages wrapper superseded by StateGraph with add_messages.",
+    "expected_source_mode": "WEB"
+  },
+  {
+    "id": "web-04",
+    "category": "external_web",
+    "question": "What are the recommended Redis maxmemory-policy settings for message queues vs caches?",
+    "ground_truth": "Use noeviction for message queues/brokers like BullMQ so jobs are not dropped, and allkeys-lru or volatile-lru for ephemeral caches.",
+    "expected_source_mode": "WEB"
+  },
+  {
+    "id": "web-05",
+    "category": "external_web",
+    "question": "What is Cross-Encoder reranking vs Bi-Encoder retrieval in RAG pipelines?",
+    "ground_truth": "Bi-encoders embed queries and documents independently for fast ANN search, while cross-encoders process query-document pairs jointly with full self-attention for higher accuracy on top-k candidates.",
+    "expected_source_mode": "WEB"
+  }
+]
+
