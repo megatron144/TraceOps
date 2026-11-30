@@ -67,3 +67,15 @@ def test_gemini_provider_defaults_model_and_dimension(monkeypatch):
     assert s.gemini_api_key == "test-gemini-key"
 
 
+def test_cors_origins_accepts_plain_comma_and_json(monkeypatch):
+    monkeypatch.setenv("CORS_ORIGINS", "https://traceops.vercel.app/")
+    assert Settings(_env_file=None).cors_origins == ["https://traceops.vercel.app"]
+
+    monkeypatch.setenv("CORS_ORIGINS", "https://a.vercel.app, http://localhost:5173")
+    assert Settings(_env_file=None).cors_origins == ["https://a.vercel.app", "http://localhost:5173"]
+
+    monkeypatch.setenv("CORS_ORIGINS", '["https://b.vercel.app"]')
+    assert Settings(_env_file=None).cors_origins == ["https://b.vercel.app"]
+
+
+

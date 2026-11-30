@@ -1,9 +1,10 @@
+import json
 from functools import lru_cache
 from pathlib import Path
-from typing import List, Literal
+from typing import Annotated, List, Literal
 
-from pydantic import AliasChoices, Field, model_validator
-from pydantic_settings import BaseSettings, SettingsConfigDict
+from pydantic import AliasChoices, Field, field_validator, model_validator
+from pydantic_settings import BaseSettings, NoDecode, SettingsConfigDict
 
 _ROOT_ENV = Path(__file__).resolve().parents[3] / ".env"
 
@@ -21,13 +22,29 @@ class Settings(BaseSettings):
     app_name: str = "TraceOps"
     app_env: Literal["development", "staging", "production"] = "development"
     log_level: str = "INFO"
-    cors_origins: List[str] = Field(
+    cors_origins: Annotated[List[str], NoDecode] = Field(
         default_factory=lambda: [
             "http://localhost:5173",
             "http://localhost:3000",
             "http://localhost",
         ]
     )
+
+    @field_validator("cors_origins", mode="before")
+    @classmethod
+    def _parse_cors_origins(cls, value: object) -> List[str]:
+        """Accept JSON arrays, comma-separated strings, or single origin URLs."""
+        if isinstance(value, str):
+            raw = value.strip()
+            if not raw:
+                return ["http://localhost:5173", "http://localhost:3000", "http://localhost"]
+            if raw.startswith("["):
+                parsed = json.loads(raw)
+                return [str(item).strip().rstrip("/") for item in parsed if str(item).strip()]
+            return [item.strip().rstrip("/") for item in raw.split(",") if item.strip()]
+        if isinstance(value, (list, tuple)):
+            return [str(item).strip().rstrip("/") for item in value if str(item).strip()]
+        raise ValueError("cors_origins must be a list or string")
 
     # LLM & Search
     groq_api_key: str = Field(
