@@ -1,0 +1,57 @@
+import pytest
+
+from app.core.config import Settings, get_settings
+from app.ingestion.embeddings import get_embedding_model
+from app.rag.reranker import _load_cross_encoder, rerank_documents
+
+
+@pytest.fixture(autouse=True)
+def _clear_caches():
+    get_settings.cache_clear()
+    get_embedding_model.cache_clear()
+    _load_cross_encoder.cache_clear()
+    yield
+    get_settings.cache_clear()
+    get_embedding_model.cache_clear()
+    _load_cross_encoder.cache_clear()
+
+
+def test_settings_default_enable_local_models(monkeypatch):
+    monkeypatch.delenv("ENABLE_LOCAL_MODELS", raising=False)
+    monkeypatch.delenv("ENABLE_LOCAL_EMBEDDINGS", raising=False)
+    monkeypatch.delenv("ENABLE_LOCAL_RERANKER", raising=False)
+    s = Settings(_env_file=None)
+    assert s.enable_local_embeddings is True
+    assert s.enable_local_reranker is True
+
+
+def test_settings_enable_local_models_alias(monkeypatch):
+    monkeypatch.setenv("ENABLE_LOCAL_MODELS", "false")
+    s = Settings(_env_file=None)
+    assert s.enable_local_embeddings is False
+    assert s.enable_local_reranker is False
+
+
+def test_embeddings_raises_when_local_disabled_without_openai(monkeypatch):
+    monkeypatch.setenv("ENABLE_LOCAL_EMBEDDINGS", "false")
+    monkeypatch.setenv("EMBEDDING_PROVIDER", "huggingface")
+    monkeypatch.setenv("OPENAI_API_KEY", "")
+    with pytest.raises(RuntimeError, match="Local HuggingFace embeddings are disabled"):
+        get_embedding_model()
+
+
+def test_reranker_skips_cross_encoder_when_disabled(monkeypatch):
+    monkeypatch.setenv("ENABLE_LOCAL_RERANKER", "false")
+    assert _load_cross_encoder() is None
+    docs = [{"text": "a"}, {"text": "b"}, {"text": "c"}]
+    assert rerank_documents("query", docs, top_k=2) == docs[:2]
+
+
+def test_openai_provider_defaults_model_and_dimension(monkeypatch):
+    monkeypatch.setenv("EMBEDDING_PROVIDER", "openai")
+    monkeypatch.delenv("EMBEDDING_MODEL", raising=False)
+    monkeypatch.delenv("EMBEDDING_DIMENSION", raising=False)
+    s = Settings(_env_file=None)
+    assert s.embedding_model == "text-embedding-3-small"
+    assert s.embedding_dimension == 1536
+

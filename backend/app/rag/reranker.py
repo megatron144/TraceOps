@@ -10,6 +10,8 @@ logger = logging.getLogger(__name__)
 @lru_cache(maxsize=1)
 def _load_cross_encoder():
     settings = get_settings()
+    if not getattr(settings, "enable_local_reranker", getattr(settings, "enable_local_embeddings", True)):
+        return None
     from sentence_transformers import CrossEncoder
 
     logger.info("Loading CrossEncoder model: %s", settings.reranker_model)
@@ -33,6 +35,8 @@ def rerank_documents(
 
     try:
         model = _load_cross_encoder()
+        if model is None:
+            return documents[:k]
         pairs = [(query, doc.get("text", "")) for doc in documents]
         scores = model.predict(pairs)
         enriched = []

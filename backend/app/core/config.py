@@ -2,7 +2,7 @@ from functools import lru_cache
 from pathlib import Path
 from typing import List, Literal
 
-from pydantic import AliasChoices, Field
+from pydantic import AliasChoices, Field, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 _ROOT_ENV = Path(__file__).resolve().parents[3] / ".env"
@@ -46,9 +46,17 @@ class Settings(BaseSettings):
     embedding_model: str = "sentence-transformers/all-MiniLM-L6-v2"
     embedding_dimension: int = 384
     openai_api_key: str = ""
+    enable_local_embeddings: bool = Field(
+        default=True,
+        validation_alias=AliasChoices("ENABLE_LOCAL_EMBEDDINGS", "ENABLE_LOCAL_MODELS"),
+    )
 
     # Reranker & Retrieval
     reranker_model: str = "cross-encoder/ms-marco-MiniLM-L-6-v2"
+    enable_local_reranker: bool = Field(
+        default=True,
+        validation_alias=AliasChoices("ENABLE_LOCAL_RERANKER", "ENABLE_LOCAL_MODELS"),
+    )
     retrieval_top_k: int = 15
     rerank_top_k: int = 4
 
@@ -70,6 +78,16 @@ class Settings(BaseSettings):
     chunk_overlap: int = 120
     rate_limit_chat_per_minute: int = 20
     rate_limit_ingest_per_minute: int = 10
+
+    @model_validator(mode="after")
+    def _apply_openai_embedding_defaults(self) -> "Settings":
+        """Use OpenAI embedding defaults when embedding_provider is 'openai' and model wasn't overridden."""
+        if self.embedding_provider == "openai":
+            if self.embedding_model == "sentence-transformers/all-MiniLM-L6-v2":
+                self.embedding_model = "text-embedding-3-small"
+            if self.embedding_dimension == 384 and self.embedding_model == "text-embedding-3-small":
+                self.embedding_dimension = 1536
+        return self
 
 
 @lru_cache(maxsize=1)

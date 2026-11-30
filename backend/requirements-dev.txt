@@ -1,0 +1,12 @@
+-r requirements.txt
+
+# --- Local Models (used in local Docker / dev, omitted on Render Free) ---
+langchain-huggingface>=0.1.2
+sentence-transformers>=3.3.0
+
+# --- Evaluation & Testing ---
+ragas>=0.2.6
+datasets>=3.0.0
+pandas>=2.2.0
+pytest>=8.3.0
+pytest-asyncio>=0.24.0

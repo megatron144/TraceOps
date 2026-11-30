@@ -6,7 +6,7 @@ from app.core.config import get_settings
 
 @lru_cache(maxsize=1)
 def get_embedding_model():
-    """Return configured LangChain embedding model (HuggingFace local default or OpenAI)."""
+    """Return configured LangChain embedding model (OpenAI or local HuggingFace)."""
     settings = get_settings()
     if settings.embedding_provider == "openai" and settings.openai_api_key:
         from langchain_openai import OpenAIEmbeddings
@@ -14,6 +14,12 @@ def get_embedding_model():
         return OpenAIEmbeddings(
             model=settings.embedding_model,
             api_key=settings.openai_api_key,
+        )
+
+    if not getattr(settings, "enable_local_embeddings", True):
+        raise RuntimeError(
+            "Local HuggingFace embeddings are disabled (ENABLE_LOCAL_MODELS=false / ENABLE_LOCAL_EMBEDDINGS=false). "
+            "Set EMBEDDING_PROVIDER=openai and OPENAI_API_KEY, or enable local models."
         )
 
     from langchain_huggingface import HuggingFaceEmbeddings
