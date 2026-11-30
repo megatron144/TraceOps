@@ -42,10 +42,14 @@ class Settings(BaseSettings):
     )
 
     # Embeddings
-    embedding_provider: Literal["huggingface", "openai"] = "huggingface"
+    embedding_provider: Literal["huggingface", "openai", "gemini"] = "huggingface"
     embedding_model: str = "sentence-transformers/all-MiniLM-L6-v2"
     embedding_dimension: int = 384
     openai_api_key: str = ""
+    gemini_api_key: str = Field(
+        default="",
+        validation_alias=AliasChoices("GEMINI_API_KEY", "GOOGLE_API_KEY"),
+    )
     enable_local_embeddings: bool = Field(
         default=True,
         validation_alias=AliasChoices("ENABLE_LOCAL_EMBEDDINGS", "ENABLE_LOCAL_MODELS"),
@@ -81,12 +85,17 @@ class Settings(BaseSettings):
 
     @model_validator(mode="after")
     def _apply_openai_embedding_defaults(self) -> "Settings":
-        """Use OpenAI embedding defaults when embedding_provider is 'openai' and model wasn't overridden."""
+        """Use cloud embedding defaults when provider is openai/gemini and model wasn't overridden."""
         if self.embedding_provider == "openai":
             if self.embedding_model == "sentence-transformers/all-MiniLM-L6-v2":
                 self.embedding_model = "text-embedding-3-small"
             if self.embedding_dimension == 384 and self.embedding_model == "text-embedding-3-small":
                 self.embedding_dimension = 1536
+        elif self.embedding_provider == "gemini":
+            if self.embedding_model == "sentence-transformers/all-MiniLM-L6-v2":
+                self.embedding_model = "models/gemini-embedding-001"
+            if self.embedding_dimension == 384 and self.embedding_model == "models/gemini-embedding-001":
+                self.embedding_dimension = 3072
         return self
 
 

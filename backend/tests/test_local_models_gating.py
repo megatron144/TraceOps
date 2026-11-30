@@ -55,3 +55,15 @@ def test_openai_provider_defaults_model_and_dimension(monkeypatch):
     assert s.embedding_model == "text-embedding-3-small"
     assert s.embedding_dimension == 1536
 
+
+def test_gemini_provider_defaults_model_and_dimension(monkeypatch):
+    monkeypatch.setenv("EMBEDDING_PROVIDER", "gemini")
+    monkeypatch.setenv("GEMINI_API_KEY", "test-gemini-key")
+    monkeypatch.delenv("EMBEDDING_MODEL", raising=False)
+    monkeypatch.delenv("EMBEDDING_DIMENSION", raising=False)
+    s = Settings(_env_file=None)
+    assert s.embedding_model == "models/gemini-embedding-001"
+    assert s.embedding_dimension == 3072
+    assert s.gemini_api_key == "test-gemini-key"
+
+
