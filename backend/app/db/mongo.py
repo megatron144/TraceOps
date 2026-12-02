@@ -1,12 +1,32 @@
 import logging
-from typing import Any, Dict, List, Optional
+import mimetypes
+from datetime import datetime, timezone
+from typing import Any, Dict, List, Optional, Union
 
+from bson import Binary
 from motor.motor_asyncio import AsyncIOMotorClient, AsyncIOMotorCollection, AsyncIOMotorDatabase
 from pymongo.errors import PyMongoError
 
 from app.core.config import get_settings
 
 logger = logging.getLogger(__name__)
+
+
+def _build_source_clause(
+    source_filter: Optional[Union[str, List[str]]],
+) -> Optional[Dict[str, Any]]:
+    """Normalize a single source name or list of source names into a MongoDB filter clause."""
+    if not source_filter:
+        return None
+    if isinstance(source_filter, str):
+        cleaned = source_filter.strip()
+        return {"source": cleaned} if cleaned else None
+    cleaned_list = [s.strip() for s in source_filter if isinstance(s, str) and s.strip()]
+    if not cleaned_list:
+        return None
+    if len(cleaned_list) == 1:
+        return {"source": cleaned_list[0]}
+    return {"source": {"$in": cleaned_list}}
 
 
 class MongoManager:
@@ -56,12 +76,19 @@ class MongoManager:
             raise RuntimeError("MongoDB not connected. Call connect() first.")
         return self._db[get_settings().mongodb_audit_collection]
 
+    @property
+    def raw_documents_collection(self) -> AsyncIOMotorCollection:
+        if self._db is None:
+            raise RuntimeError("MongoDB not connected. Call connect() first.")
+        return self._db["raw_documents"]
+
     async def ensure_indexes(self) -> None:
         """Create standard B-tree indexes for deduplication and audit queries."""
         try:
             await self.connect()
             await self.chunks_collection.create_index("content_hash", unique=True)
             await self.chunks_collection.create_index("source")
+            await self.raw_documents_collection.create_index("source", unique=True)
             await self.audit_collection.create_index("created_at")
             logger.info("MongoDB standard indexes verified")
         except PyMongoError as exc:
@@ -97,7 +124,7 @@ class MongoManager:
         query_text: str,
         query_embedding: List[float],
         top_k: int = 15,
-        source_filter: Optional[str] = None,
+        source_filter: Optional[Union[str, List[str]]] = None,
         rrf_k: int = 60,
     ) -> List[Dict[str, Any]]:
         """
@@ -108,6 +135,7 @@ class MongoManager:
         settings = get_settings()
         vector_results: List[Dict[str, Any]] = []
         text_results: List[Dict[str, Any]] = []
+        source_clause = _build_source_clause(source_filter)
 
         # 1. Atlas Vector Search
         try:
@@ -118,8 +146,8 @@ class MongoManager:
                 "numCandidates": min(top_k * 10, 150),
                 "limit": top_k,
             }
-            if source_filter:
-                vector_stage["filter"] = {"source": source_filter}
+            if source_clause:
+                vector_stage["filter"] = source_clause
 
             vector_pipeline = [
                 {"$vectorSearch": vector_stage},
@@ -152,8 +180,8 @@ class MongoManager:
                 },
             }
             text_pipeline: List[Dict[str, Any]] = [{"$search": search_stage}]
-            if source_filter:
-                text_pipeline.append({"$match": {"source": source_filter}})
+            if source_clause:
+                text_pipeline.append({"$match": source_clause})
             text_pipeline.extend(
                 [
                     {"$limit": top_k},
@@ -200,13 +228,12 @@ class MongoManager:
         self,
         query_text: str,
         top_k: int,
-        source_filter: Optional[str],
+        source_filter: Optional[Union[str, List[str]]],
     ) -> List[Dict[str, Any]]:
         """Lightweight fallback when running without Atlas Search indexes."""
         tokens = [t for t in query_text.split() if len(t) > 2][:6]
-        query: Dict[str, Any] = {}
-        if source_filter:
-            query["source"] = source_filter
+        source_clause = _build_source_clause(source_filter)
+        query: Dict[str, Any] = dict(source_clause) if source_clause else {}
         if tokens:
             or_clauses: List[Dict[str, Any]] = []
             for tok in tokens:
@@ -222,7 +249,7 @@ class MongoManager:
                 .to_list(length=fetch_limit)
             )
             # Ensure we also include chunks from other sources if regex was skewed to one file
-            if not source_filter and docs:
+            if not source_clause and docs:
                 seen_ids = {str(d["_id"]) for d in docs}
                 extra = (
                     await self.chunks_collection.find({}, {"embedding": 0})
@@ -236,7 +263,7 @@ class MongoManager:
                         seen_ids.add(str(d["_id"]))
             # If keyword regex matched nothing, return recent chunks
             if not docs:
-                base_filter = {"source": source_filter} if source_filter else {}
+                base_filter = dict(source_clause) if source_clause else {}
                 docs = (
                     await self.chunks_collection.find(base_filter, {"embedding": 0})
                     .sort("created_at", -1)
@@ -250,6 +277,110 @@ class MongoManager:
         except PyMongoError as exc:
             logger.warning("Local keyword fallback failed: %s", exc)
             return []
+
+    async def list_documents(self) -> List[Dict[str, Any]]:
+        """Return distinct ingested document sources with chunk counts."""
+        try:
+            pipeline = [
+                {
+                    "$group": {
+                        "_id": "$source",
+                        "title": {"$first": "$title"},
+                        "chunk_count": {"$sum": 1},
+                        "updated_at": {"$max": "$created_at"},
+                    }
+                },
+                {"$sort": {"updated_at": -1, "_id": 1}},
+            ]
+            docs = await self.chunks_collection.aggregate(pipeline).to_list(length=200)
+            return [
+                {
+                    "source": d["_id"],
+                    "title": d.get("title") or d["_id"],
+                    "chunk_count": d.get("chunk_count", 0),
+                    "updated_at": d.get("updated_at"),
+                }
+                for d in docs
+                if d.get("_id")
+            ]
+        except PyMongoError as exc:
+            logger.warning("Failed to list documents: %s", exc)
+            return []
+
+    async def save_raw_document(self, source: str, content_bytes: bytes) -> None:
+        """Store original file bytes in MongoDB (up to 15 MB) for as-is rendering."""
+        if not content_bytes or len(content_bytes) > 15 * 1024 * 1024:
+            return
+        guessed_type, _ = mimetypes.guess_type(source)
+        content_type = guessed_type or "application/octet-stream"
+        if source.lower().endswith(".md") or source.lower().endswith(".markdown"):
+            content_type = "text/markdown; charset=utf-8"
+        try:
+            await self.raw_documents_collection.update_one(
+                {"source": source},
+                {
+                    "$set": {
+                        "source": source,
+                        "content_type": content_type,
+                        "size_bytes": len(content_bytes),
+                        "data": Binary(content_bytes),
+                        "updated_at": datetime.now(timezone.utc),
+                    }
+                },
+                upsert=True,
+            )
+        except PyMongoError as exc:
+            logger.warning("Failed to store raw document for %s: %s", source, exc)
+
+    async def get_raw_document(self, source: str) -> Optional[Dict[str, Any]]:
+        """Retrieve original file bytes and content type for a given source."""
+        try:
+            doc = await self.raw_documents_collection.find_one({"source": source})
+            if not doc:
+                return None
+            return {
+                "source": doc["source"],
+                "content_type": doc.get("content_type", "application/octet-stream"),
+                "data": bytes(doc["data"]),
+            }
+        except PyMongoError as exc:
+            logger.warning("Failed to fetch raw document for %s: %s", source, exc)
+            return None
+
+    async def get_document_content(self, source: str) -> Optional[Dict[str, Any]]:
+        """Return all ordered chunks and stitched full text for a given document source."""
+        try:
+            cursor = (
+                self.chunks_collection.find({"source": source}, {"embedding": 0})
+                .sort("chunk_index", 1)
+            )
+            docs = await cursor.to_list(length=1000)
+            if not docs:
+                return None
+            raw_meta = await self.raw_documents_collection.find_one(
+                {"source": source}, {"_id": 0, "content_type": 1}
+            )
+            chunks = [
+                {
+                    "chunk_index": int(d.get("chunk_index", idx)),
+                    "text": d.get("text", ""),
+                    "metadata": d.get("metadata") or {},
+                }
+                for idx, d in enumerate(docs)
+            ]
+            full_text = "\n\n".join(c["text"] for c in chunks if c["text"])
+            return {
+                "source": source,
+                "title": docs[0].get("title") or source,
+                "chunk_count": len(chunks),
+                "has_raw": raw_meta is not None,
+                "content_type": raw_meta.get("content_type") if raw_meta else None,
+                "chunks": chunks,
+                "full_text": full_text,
+            }
+        except PyMongoError as exc:
+            logger.warning("Failed to fetch document content for %s: %s", source, exc)
+            return None
 
     async def log_audit(self, record: Dict[str, Any]) -> None:
         try:

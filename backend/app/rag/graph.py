@@ -107,7 +107,7 @@ def get_compiled_graph():
 
 async def run_rag_pipeline(
     query: str,
-    source_filter: str | None = None,
+    source_filter: str | list[str] | None = None,
     history: list[dict[str, str]] | None = None,
 ) -> Dict[str, Any]:
     """Execute the full RAG graph and return the final state."""
@@ -127,7 +127,7 @@ async def run_rag_pipeline(
 
 async def stream_rag_pipeline(
     query: str,
-    source_filter: str | None = None,
+    source_filter: str | list[str] | None = None,
     history: list[dict[str, str]] | None = None,
 ) -> AsyncIterator[Dict[str, Any]]:
     """

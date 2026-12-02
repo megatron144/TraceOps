@@ -10,7 +10,7 @@ from typing import AsyncIterator, Deque, Dict, List
 
 from arq import create_pool
 from arq.connections import RedisSettings
-from fastapi import APIRouter, Depends, File, HTTPException, Query, Request, UploadFile
+from fastapi import APIRouter, Depends, File, HTTPException, Query, Request, Response, UploadFile
 from sse_starlette.sse import EventSourceResponse
 
 from app.core.config import get_settings
@@ -21,6 +21,8 @@ from app.models.schemas import (
     AuditRecord,
     ChatRequest,
     ChatResponse,
+    DocumentContentResponse,
+    DocumentSummary,
     HealthResponse,
     IngestResponse,
     JobStatusResponse,
@@ -247,6 +249,36 @@ async def chat_stream(request: ChatRequest) -> EventSourceResponse:
             yield {"event": "error", "data": json.dumps({"message": str(exc)})}
 
     return EventSourceResponse(event_generator())
+
+
+@router.get("/documents", response_model=List[DocumentSummary])
+async def list_documents() -> List[DocumentSummary]:
+    """List distinct ingested document sources currently stored in the knowledge base."""
+    docs = await mongo_manager.list_documents()
+    return [DocumentSummary(**doc) for doc in docs]
+
+
+@router.get("/documents/{source:path}/raw")
+async def get_raw_document(source: str) -> Response:
+    """Serve the original uploaded document bytes inline for as-is browser rendering."""
+    doc = await mongo_manager.get_raw_document(source)
+    if not doc:
+        raise HTTPException(status_code=404, detail=f"Original file for '{source}' not found.")
+    safe_name = Path(source).name.replace('"', "")
+    return Response(
+        content=doc["data"],
+        media_type=doc["content_type"],
+        headers={"Content-Disposition": f'inline; filename="{safe_name}"'},
+    )
+
+
+@router.get("/documents/{source:path}/content", response_model=DocumentContentResponse)
+async def get_document_content(source: str) -> DocumentContentResponse:
+    """Return full ordered text and chunks for a given ingested document source."""
+    doc = await mongo_manager.get_document_content(source)
+    if not doc:
+        raise HTTPException(status_code=404, detail=f"Document '{source}' not found.")
+    return DocumentContentResponse(**doc)
 
 
 @router.get("/audit", response_model=List[AuditRecord])

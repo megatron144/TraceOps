@@ -3,21 +3,33 @@ import ReactMarkdown from "react-markdown";
 import remarkGfm from "remark-gfm";
 import {
   Bot,
+  Check,
+  ChevronDown,
   Database,
   ExternalLink,
+  Eye,
+  FileText,
   Globe,
   Layers,
+  RefreshCw,
   Send,
   ShieldAlert,
   Sparkles,
   User,
+  X,
   Zap,
 } from "lucide-react";
-import { ChatMessage, SourceMode } from "../types";
+import { ChatMessage, DocumentSummary, SourceMode } from "../types";
 
 interface ChatWindowProps {
   messages: ChatMessage[];
   isStreaming: boolean;
+  documents: DocumentSummary[];
+  selectedSources: string[];
+  onToggleSource: (source: string) => void;
+  onClearSources: () => void;
+  onRefreshDocuments: () => void;
+  onViewDocument: (source: string) => void;
   onSend: (query: string) => void;
   onSelectTrace: (msg: ChatMessage) => void;
 }
@@ -63,10 +75,17 @@ const QUICK_PROMPTS = [
 export const ChatWindow: React.FC<ChatWindowProps> = ({
   messages,
   isStreaming,
+  documents,
+  selectedSources,
+  onToggleSource,
+  onClearSources,
+  onRefreshDocuments,
+  onViewDocument,
   onSend,
   onSelectTrace,
 }) => {
   const [input, setInput] = useState("");
+  const [docsOpen, setDocsOpen] = useState(false);
   const endRef = useRef<HTMLDivElement | null>(null);
 
   useEffect(() => {
@@ -212,7 +231,7 @@ export const ChatWindow: React.FC<ChatWindowProps> = ({
                               <p className="text-[11px] text-neutral-400 line-clamp-2">
                                 {cit.snippet}
                               </p>
-                              {cit.url && (
+                              {cit.url ? (
                                 <a
                                   href={cit.url}
                                   target="_blank"
@@ -221,7 +240,15 @@ export const ChatWindow: React.FC<ChatWindowProps> = ({
                                 >
                                   Open link <ExternalLink className="w-3 h-3" />
                                 </a>
-                              )}
+                              ) : cit.origin === "kb" && cit.source ? (
+                                <button
+                                  type="button"
+                                  onClick={() => onViewDocument(cit.source)}
+                                  className="inline-flex items-center gap-1 text-[11px] text-neutral-300 hover:text-white hover:underline"
+                                >
+                                  <Eye className="w-3 h-3" /> View full doc
+                                </button>
+                              ) : null}
                             </div>
                           ))}
                         </div>
@@ -242,8 +269,148 @@ export const ChatWindow: React.FC<ChatWindowProps> = ({
         <div ref={endRef} />
       </div>
 
-      {/* Input */}
-      <div className="border-t border-neutral-800 bg-black p-4">
+      {/* Input + Document Scope Selector */}
+      <div className="border-t border-neutral-800 bg-black p-4 space-y-2.5">
+        <div className="max-w-3xl mx-auto relative">
+          {docsOpen && (
+            <div className="mb-2 rounded-xl bg-neutral-950 border border-neutral-800 shadow-2xl overflow-hidden">
+              <div className="px-3.5 py-2.5 border-b border-neutral-800 flex items-center justify-between gap-2">
+                <div className="flex items-center gap-2">
+                  <FileText className="w-3.5 h-3.5 text-neutral-300" />
+                  <span className="text-xs font-medium text-white">
+                    Select Documents to Evaluate
+                  </span>
+                  <span className="text-[11px] text-neutral-500">
+                    ({selectedSources.length === 0 ? "All active" : `${selectedSources.length} selected`})
+                  </span>
+                </div>
+                <div className="flex items-center gap-1.5">
+                  {selectedSources.length > 0 && (
+                    <button
+                      type="button"
+                      onClick={onClearSources}
+                      className="px-2 py-1 rounded-md text-[11px] text-neutral-300 hover:text-white hover:bg-neutral-900 transition"
+                    >
+                      Use All
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    onClick={onRefreshDocuments}
+                    className="p-1 rounded-md text-neutral-400 hover:text-white hover:bg-neutral-900 transition"
+                    title="Refresh document list"
+                  >
+                    <RefreshCw className="w-3.5 h-3.5" />
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setDocsOpen(false)}
+                    className="p-1 rounded-md text-neutral-400 hover:text-white hover:bg-neutral-900 transition"
+                    title="Close selector"
+                  >
+                    <X className="w-3.5 h-3.5" />
+                  </button>
+                </div>
+              </div>
+
+              <div className="max-h-52 overflow-y-auto divide-y divide-neutral-900">
+                {documents.length === 0 ? (
+                  <div className="px-4 py-4 text-xs text-neutral-500">
+                    No ingested documents found in the knowledge base yet.
+                  </div>
+                ) : (
+                  documents.map((doc) => {
+                    const checked = selectedSources.includes(doc.source);
+                    return (
+                      <div
+                        key={doc.source}
+                        className="px-3.5 py-2 flex items-center justify-between gap-3 hover:bg-neutral-900/60 transition"
+                      >
+                        <button
+                          type="button"
+                          onClick={() => onToggleSource(doc.source)}
+                          className="flex items-center gap-2.5 min-w-0 flex-1 text-left"
+                        >
+                          <span
+                            className={`w-4 h-4 rounded border flex items-center justify-center shrink-0 transition ${
+                              checked
+                                ? "bg-white border-white text-black"
+                                : "border-neutral-700 bg-black"
+                            }`}
+                          >
+                            {checked && <Check className="w-3 h-3" />}
+                          </span>
+                          <span className="text-xs text-neutral-200 truncate">{doc.source}</span>
+                          <span className="text-[10px] text-neutral-500 shrink-0">
+                            {doc.chunk_count} chunks
+                          </span>
+                        </button>
+
+                        <button
+                          type="button"
+                          onClick={() => onViewDocument(doc.source)}
+                          className="px-2 py-1 rounded-md border border-neutral-800 hover:border-neutral-600 text-[11px] text-neutral-300 hover:text-white inline-flex items-center gap-1 shrink-0 transition"
+                          title={`View full ${doc.source}`}
+                        >
+                          <Eye className="w-3 h-3" />
+                          View
+                        </button>
+                      </div>
+                    );
+                  })
+                )}
+              </div>
+            </div>
+          )}
+
+          <div className="flex flex-wrap items-center gap-1.5 mb-2">
+            <button
+              type="button"
+              onClick={() => {
+                if (!docsOpen) onRefreshDocuments();
+                setDocsOpen((o) => !o);
+              }}
+              className={`px-2.5 py-1 rounded-lg border text-xs inline-flex items-center gap-1.5 transition ${
+                selectedSources.length > 0
+                  ? "bg-white text-black border-white font-medium"
+                  : "bg-neutral-950 text-neutral-300 border-neutral-800 hover:border-neutral-600 hover:text-white"
+              }`}
+            >
+              <FileText className="w-3.5 h-3.5" />
+              <span>
+                {selectedSources.length === 0
+                  ? `Docs: All (${documents.length})`
+                  : `Docs: ${selectedSources.length} selected`}
+              </span>
+              <ChevronDown className={`w-3 h-3 transition ${docsOpen ? "rotate-180" : ""}`} />
+            </button>
+
+            {selectedSources.map((src) => (
+              <span
+                key={src}
+                className="inline-flex items-center gap-1 px-2 py-1 rounded-lg bg-neutral-900 border border-neutral-700 text-[11px] text-neutral-200 max-w-[200px]"
+              >
+                <button
+                  type="button"
+                  onClick={() => onViewDocument(src)}
+                  className="truncate hover:underline"
+                  title={`View ${src}`}
+                >
+                  {src}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => onToggleSource(src)}
+                  className="text-neutral-400 hover:text-white shrink-0"
+                  title={`Remove ${src}`}
+                >
+                  <X className="w-3 h-3" />
+                </button>
+              </span>
+            ))}
+          </div>
+        </div>
+
         <form onSubmit={handleSubmit} className="max-w-3xl mx-auto flex gap-2">
           <div className="flex-1 flex items-center gap-2.5 rounded-xl bg-neutral-950 border border-neutral-800 focus-within:border-white px-3 py-2 transition">
             <img

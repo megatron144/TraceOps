@@ -1,4 +1,4 @@
-from typing import Any, Dict, List, Literal, Optional, TypedDict
+from typing import Any, Dict, List, Literal, Optional, TypedDict, Union
 
 from pydantic import BaseModel, Field
 
@@ -48,7 +48,7 @@ class AgentState(TypedDict, total=False):
 
     query: str
     history: List[Dict[str, str]]
-    source_filter: Optional[str]
+    source_filter: Optional[Union[str, List[str]]]
     route: Literal["internal_kb", "external_web", "direct"]
     kb_docs: List[Dict[str, Any]]
     web_docs: List[Dict[str, Any]]

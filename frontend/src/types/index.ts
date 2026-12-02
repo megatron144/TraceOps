@@ -50,3 +50,27 @@ export interface HealthStatus {
   embedding_provider: string;
 }
 
+export interface DocumentSummary {
+  source: string;
+  title: string;
+  chunk_count: number;
+  updated_at?: string | null;
+}
+
+export interface DocumentChunkItem {
+  chunk_index: number;
+  text: string;
+  metadata: Record<string, unknown>;
+}
+
+export interface DocumentContent {
+  source: string;
+  title: string;
+  chunk_count: number;
+  has_raw?: boolean;
+  content_type?: string | null;
+  chunks: DocumentChunkItem[];
+  full_text: string;
+}
+
+

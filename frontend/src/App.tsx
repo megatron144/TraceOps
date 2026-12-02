@@ -1,11 +1,12 @@
-import React, { useState } from "react";
+import React, { useCallback, useEffect, useState } from "react";
 import { MessageSquare, Upload } from "lucide-react";
 import { ChatWindow } from "./components/ChatWindow";
+import { DocumentViewerModal } from "./components/DocumentViewerModal";
 import { FrontPage } from "./components/FrontPage";
 import { IngestModal } from "./components/IngestModal";
 import { StageDetailPage } from "./components/StageDetailPage";
 import { TraceInspector } from "./components/TraceInspector";
-import { ChatMessage, TraceStep } from "./types";
+import { ChatMessage, DocumentSummary, TraceStep } from "./types";
 
 const API_BASE = import.meta.env.VITE_API_BASE_URL || "";
 
@@ -20,6 +21,30 @@ export const App: React.FC = () => {
   const [activeTrace, setActiveTrace] = useState<TraceStep[]>([]);
   const [activeRewrites, setActiveRewrites] = useState<string[]>([]);
   const [ingestOpen, setIngestOpen] = useState(false);
+  const [documents, setDocuments] = useState<DocumentSummary[]>([]);
+  const [selectedSources, setSelectedSources] = useState<string[]>([]);
+  const [viewingSource, setViewingSource] = useState<string | null>(null);
+
+  const fetchDocuments = useCallback(async () => {
+    try {
+      const res = await fetch(`${API_BASE}/api/documents`);
+      if (!res.ok) return;
+      const data = (await res.json()) as DocumentSummary[];
+      setDocuments(data);
+    } catch {
+      // Keep existing list on transient network error
+    }
+  }, []);
+
+  useEffect(() => {
+    fetchDocuments();
+  }, [fetchDocuments]);
+
+  const handleToggleSource = (source: string) => {
+    setSelectedSources((prev) =>
+      prev.includes(source) ? prev.filter((s) => s !== source) : [...prev, source]
+    );
+  };
 
   const handleSend = async (query: string) => {
     const userMsg: ChatMessage = {
@@ -51,7 +76,11 @@ export const App: React.FC = () => {
       const response = await fetch(`${API_BASE}/api/chat/stream`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ query, history }),
+        body: JSON.stringify({
+          query,
+          history,
+          source_filter: selectedSources.length > 0 ? selectedSources : null,
+        }),
       });
 
       if (!response.ok || !response.body) {
@@ -226,6 +255,12 @@ export const App: React.FC = () => {
             <ChatWindow
               messages={messages}
               isStreaming={isStreaming}
+              documents={documents}
+              selectedSources={selectedSources}
+              onToggleSource={handleToggleSource}
+              onClearSources={() => setSelectedSources([])}
+              onRefreshDocuments={fetchDocuments}
+              onViewDocument={(src) => setViewingSource(src)}
               onSend={handleSend}
               onSelectTrace={(msg) => {
                 setActiveTrace(msg.trace || []);
@@ -244,7 +279,21 @@ export const App: React.FC = () => {
         </div>
       )}
 
-      <IngestModal isOpen={ingestOpen} onClose={() => setIngestOpen(false)} apiBaseUrl={API_BASE} />
+      <IngestModal
+        isOpen={ingestOpen}
+        onClose={() => {
+          setIngestOpen(false);
+          fetchDocuments();
+        }}
+        apiBaseUrl={API_BASE}
+      />
+      <DocumentViewerModal
+        source={viewingSource}
+        apiBaseUrl={API_BASE}
+        isSelected={viewingSource ? selectedSources.includes(viewingSource) : false}
+        onToggleSelect={handleToggleSource}
+        onClose={() => setViewingSource(null)}
+      />
     </div>
   );
 };

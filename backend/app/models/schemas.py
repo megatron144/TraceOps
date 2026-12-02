@@ -1,5 +1,5 @@
 from datetime import datetime
-from typing import Any, Dict, List, Literal, Optional
+from typing import Any, Dict, List, Literal, Optional, Union
 
 from pydantic import BaseModel, Field
 
@@ -15,7 +15,9 @@ class ChatRequest(BaseModel):
         default_factory=list, description="Recent conversation turns for follow-up context"
     )
     session_id: Optional[str] = Field(default=None, description="Optional conversation session ID")
-    source_filter: Optional[str] = Field(default=None, description="Optional document source filter")
+    source_filter: Optional[Union[str, List[str]]] = Field(
+        default=None, description="Optional document source name or list of source names to evaluate"
+    )
     bypass_cache: bool = Field(default=False, description="Skip Redis query cache")
 
 
@@ -82,4 +84,28 @@ class AuditRecord(BaseModel):
     latency_ms: float = 0.0
     cached: bool = False
     created_at: datetime
+
+
+class DocumentSummary(BaseModel):
+    source: str
+    title: str
+    chunk_count: int
+    updated_at: Optional[datetime] = None
+
+
+class DocumentChunkItem(BaseModel):
+    chunk_index: int
+    text: str
+    metadata: Dict[str, Any] = Field(default_factory=dict)
+
+
+class DocumentContentResponse(BaseModel):
+    source: str
+    title: str
+    chunk_count: int
+    has_raw: bool = False
+    content_type: Optional[str] = None
+    chunks: List[DocumentChunkItem] = Field(default_factory=list)
+    full_text: str
+
 

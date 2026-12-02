@@ -43,6 +43,7 @@ async def process_ingestion_job(
 
     try:
         await mongo_manager.connect()
+        await mongo_manager.save_raw_document(filename, content_bytes)
         sections = parse_document(filename, content_bytes)
         chunks = chunk_sections(sections, source=filename)
         total = len(chunks)

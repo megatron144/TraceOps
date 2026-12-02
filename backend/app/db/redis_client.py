@@ -2,7 +2,7 @@ import hashlib
 import json
 import logging
 from datetime import datetime, timezone
-from typing import Any, Dict, Optional
+from typing import Any, Dict, List, Optional, Union
 
 import redis.asyncio as aioredis
 from redis.exceptions import RedisError
@@ -43,13 +43,22 @@ class RedisManager:
             return False
 
     @staticmethod
-    def build_cache_key(query: str, source_filter: Optional[str] = None) -> str:
-        normalized = f"{query.strip().lower()}::{source_filter or 'all'}"
+    def build_cache_key(
+        query: str, source_filter: Optional[Union[str, List[str]]] = None
+    ) -> str:
+        if isinstance(source_filter, list):
+            cleaned = sorted({s.strip() for s in source_filter if s and s.strip()})
+            scope = ",".join(cleaned) if cleaned else "all"
+        elif isinstance(source_filter, str) and source_filter.strip():
+            scope = source_filter.strip()
+        else:
+            scope = "all"
+        normalized = f"{query.strip().lower()}::{scope}"
         digest = hashlib.sha256(normalized.encode("utf-8")).hexdigest()
         return f"opsgraph:cache:{digest}"
 
     async def get_cached_response(
-        self, query: str, source_filter: Optional[str] = None
+        self, query: str, source_filter: Optional[Union[str, List[str]]] = None
     ) -> Optional[Dict[str, Any]]:
         try:
             client = await self.connect()
@@ -65,7 +74,7 @@ class RedisManager:
         self,
         query: str,
         payload: Dict[str, Any],
-        source_filter: Optional[str] = None,
+        source_filter: Optional[Union[str, List[str]]] = None,
     ) -> None:
         try:
             settings = get_settings()
