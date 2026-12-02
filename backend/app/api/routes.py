@@ -6,19 +6,27 @@ import uuid
 from collections import defaultdict, deque
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import AsyncIterator, Deque, Dict, List
+from typing import AsyncIterator, Deque, Dict, List, Optional
 
 from arq import create_pool
 from arq.connections import RedisSettings
 from fastapi import APIRouter, Depends, File, HTTPException, Query, Request, Response, UploadFile
 from sse_starlette.sse import EventSourceResponse
 
+from app.core.auth import (
+    create_access_token,
+    get_optional_user,
+    hash_password,
+    require_current_user,
+    verify_password,
+)
 from app.core.config import get_settings
 from app.db.mongo import mongo_manager
 from app.db.redis_client import redis_manager
 from app.ingestion.worker import process_ingestion_job
 from app.models.schemas import (
     AuditRecord,
+    AuthResponse,
     ChatRequest,
     ChatResponse,
     DocumentContentResponse,
@@ -26,6 +34,9 @@ from app.models.schemas import (
     HealthResponse,
     IngestResponse,
     JobStatusResponse,
+    LoginRequest,
+    RegisterRequest,
+    UserProfile,
 )
 from app.rag.graph import run_rag_pipeline, stream_rag_pipeline
 
@@ -76,8 +87,48 @@ async def health_check() -> HealthResponse:
     )
 
 
+@router.post("/auth/register", response_model=AuthResponse)
+async def register(request: RegisterRequest) -> AuthResponse:
+    """Register a new user account and return a JWT access token."""
+    email = request.email.strip().lower()
+    if "@" not in email or "." not in email.split("@")[-1]:
+        raise HTTPException(status_code=400, detail="Please enter a valid email address.")
+    await mongo_manager.connect()
+    password_hash = hash_password(request.password)
+    user = await mongo_manager.create_user(email=email, password_hash=password_hash, name=request.name)
+    if not user:
+        raise HTTPException(status_code=409, detail="An account with this email already exists.")
+    token = create_access_token(user_id=user["id"], email=user["email"], name=user["name"])
+    return AuthResponse(access_token=token, user=UserProfile(**user))
+
+
+@router.post("/auth/login", response_model=AuthResponse)
+async def login(request: LoginRequest) -> AuthResponse:
+    """Authenticate an existing user and return a JWT access token."""
+    await mongo_manager.connect()
+    user = await mongo_manager.get_user_by_email(request.email)
+    if not user or not verify_password(request.password, user["password_hash"]):
+        raise HTTPException(status_code=401, detail="Invalid email or password.")
+    profile = UserProfile(id=user["id"], email=user["email"], name=user["name"])
+    token = create_access_token(user_id=profile.id, email=profile.email, name=profile.name)
+    return AuthResponse(access_token=token, user=profile)
+
+
+@router.get("/auth/me", response_model=UserProfile)
+async def get_me(current_user: Dict[str, str] = Depends(require_current_user)) -> UserProfile:
+    """Return the currently authenticated user's profile."""
+    return UserProfile(
+        id=current_user["user_id"],
+        email=current_user["email"],
+        name=current_user["name"],
+    )
+
+
 @router.post("/ingest", response_model=IngestResponse, dependencies=[_rate_limit("ingest", "rate_limit_ingest_per_minute")])
-async def ingest_document(file: UploadFile = File(...)) -> IngestResponse:
+async def ingest_document(
+    file: UploadFile = File(...),
+    current_user: Dict[str, str] = Depends(require_current_user),
+) -> IngestResponse:
     filename = file.filename or "untitled.txt"
     ext = Path(filename).suffix.lower()
     if ext not in ALLOWED_EXTENSIONS:
@@ -103,10 +154,11 @@ async def ingest_document(file: UploadFile = File(...)) -> IngestResponse:
         },
     )
 
+    user_id = current_user["user_id"]
     settings = get_settings()
     try:
         pool = await create_pool(RedisSettings.from_dsn(settings.redis_url))
-        await pool.enqueue_job("process_ingestion_job", job_id, filename, content_bytes)
+        await pool.enqueue_job("process_ingestion_job", job_id, filename, content_bytes, user_id)
         await pool.aclose()
         mode_msg = "Document queued in Redis/arq for parsing, SHA-256 deduplication, and embedding."
     except Exception as exc:
@@ -115,7 +167,7 @@ async def ingest_document(file: UploadFile = File(...)) -> IngestResponse:
             exc,
             job_id,
         )
-        asyncio.create_task(process_ingestion_job({}, job_id, filename, content_bytes))
+        asyncio.create_task(process_ingestion_job({}, job_id, filename, content_bytes, user_id))
         mode_msg = "Redis unavailable — running ingestion inline in background."
 
     return IngestResponse(
@@ -135,11 +187,17 @@ async def get_job_status(job_id: str) -> JobStatusResponse:
 
 
 @router.post("/chat", response_model=ChatResponse, dependencies=[_rate_limit("chat", "rate_limit_chat_per_minute")])
-async def chat_sync(request: ChatRequest) -> ChatResponse:
+async def chat_sync(
+    request: ChatRequest,
+    current_user: Optional[Dict[str, str]] = Depends(get_optional_user),
+) -> ChatResponse:
     start = time.perf_counter()
+    user_id = current_user["user_id"] if current_user else None
 
     if not request.bypass_cache:
-        cached = await redis_manager.get_cached_response(request.query, request.source_filter)
+        cached = await redis_manager.get_cached_response(
+            request.query, request.source_filter, user_id=user_id
+        )
         if cached:
             cached["cached"] = True
             cached["latency_ms"] = round((time.perf_counter() - start) * 1000, 2)
@@ -147,7 +205,7 @@ async def chat_sync(request: ChatRequest) -> ChatResponse:
 
     history = [turn.model_dump() for turn in request.history]
     final_state = await run_rag_pipeline(
-        request.query, source_filter=request.source_filter, history=history
+        request.query, source_filter=request.source_filter, history=history, user_id=user_id
     )
     elapsed = round((time.perf_counter() - start) * 1000, 2)
 
@@ -162,7 +220,9 @@ async def chat_sync(request: ChatRequest) -> ChatResponse:
     }
 
     if payload["source_mode"] != "ABSTAIN":
-        await redis_manager.set_cached_response(request.query, payload, request.source_filter)
+        await redis_manager.set_cached_response(
+            request.query, payload, request.source_filter, user_id=user_id
+        )
 
     await mongo_manager.log_audit(
         {
@@ -179,15 +239,19 @@ async def chat_sync(request: ChatRequest) -> ChatResponse:
 
 
 @router.post("/chat/stream", dependencies=[_rate_limit("chat", "rate_limit_chat_per_minute")])
-async def chat_stream(request: ChatRequest) -> EventSourceResponse:
+async def chat_stream(
+    request: ChatRequest,
+    current_user: Optional[Dict[str, str]] = Depends(get_optional_user),
+) -> EventSourceResponse:
     """Stream LangGraph node traces and answer tokens over Server-Sent Events (SSE)."""
+    user_id = current_user["user_id"] if current_user else None
 
     async def event_generator() -> AsyncIterator[dict]:
         start = time.perf_counter()
         try:
             if not request.bypass_cache:
                 cached = await redis_manager.get_cached_response(
-                    request.query, request.source_filter
+                    request.query, request.source_filter, user_id=user_id
                 )
                 if cached:
                     for step in cached.get("trace", []):
@@ -203,7 +267,10 @@ async def chat_stream(request: ChatRequest) -> EventSourceResponse:
             final_data: dict = {}
             history = [turn.model_dump() for turn in request.history]
             async for item in stream_rag_pipeline(
-                request.query, source_filter=request.source_filter, history=history
+                request.query,
+                source_filter=request.source_filter,
+                history=history,
+                user_id=user_id,
             ):
                 if item["event"] == "trace":
                     yield {"event": "trace", "data": json.dumps(item["data"])}
@@ -228,7 +295,7 @@ async def chat_stream(request: ChatRequest) -> EventSourceResponse:
 
             if done_payload["source_mode"] != "ABSTAIN":
                 await redis_manager.set_cached_response(
-                    request.query, done_payload, request.source_filter
+                    request.query, done_payload, request.source_filter, user_id=user_id
                 )
 
             await mongo_manager.log_audit(
@@ -252,16 +319,23 @@ async def chat_stream(request: ChatRequest) -> EventSourceResponse:
 
 
 @router.get("/documents", response_model=List[DocumentSummary])
-async def list_documents() -> List[DocumentSummary]:
-    """List distinct ingested document sources currently stored in the knowledge base."""
-    docs = await mongo_manager.list_documents()
+async def list_documents(
+    current_user: Optional[Dict[str, str]] = Depends(get_optional_user),
+) -> List[DocumentSummary]:
+    """List distinct ingested document sources owned by the signed-in user."""
+    if not current_user:
+        return []
+    docs = await mongo_manager.list_documents(user_id=current_user["user_id"])
     return [DocumentSummary(**doc) for doc in docs]
 
 
 @router.get("/documents/{source:path}/raw")
-async def get_raw_document(source: str) -> Response:
+async def get_raw_document(
+    source: str,
+    current_user: Dict[str, str] = Depends(require_current_user),
+) -> Response:
     """Serve the original uploaded document bytes inline for as-is browser rendering."""
-    doc = await mongo_manager.get_raw_document(source)
+    doc = await mongo_manager.get_raw_document(source, user_id=current_user["user_id"])
     if not doc:
         raise HTTPException(status_code=404, detail=f"Original file for '{source}' not found.")
     safe_name = Path(source).name.replace('"', "")
@@ -273,9 +347,12 @@ async def get_raw_document(source: str) -> Response:
 
 
 @router.get("/documents/{source:path}/content", response_model=DocumentContentResponse)
-async def get_document_content(source: str) -> DocumentContentResponse:
+async def get_document_content(
+    source: str,
+    current_user: Dict[str, str] = Depends(require_current_user),
+) -> DocumentContentResponse:
     """Return full ordered text and chunks for a given ingested document source."""
-    doc = await mongo_manager.get_document_content(source)
+    doc = await mongo_manager.get_document_content(source, user_id=current_user["user_id"])
     if not doc:
         raise HTTPException(status_code=404, detail=f"Document '{source}' not found.")
     return DocumentContentResponse(**doc)

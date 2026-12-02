@@ -1,7 +1,7 @@
 import asyncio
 import logging
 from datetime import datetime, timezone
-from typing import Any, Dict, List
+from typing import Any, Dict, List, Optional
 
 from arq.connections import RedisSettings
 
@@ -21,6 +21,7 @@ async def process_ingestion_job(
     job_id: str,
     filename: str,
     content_bytes: bytes,
+    user_id: Optional[str] = None,
 ) -> Dict[str, Any]:
     """
     Background arq task:
@@ -43,7 +44,7 @@ async def process_ingestion_job(
 
     try:
         await mongo_manager.connect()
-        await mongo_manager.save_raw_document(filename, content_bytes)
+        await mongo_manager.save_raw_document(filename, content_bytes, user_id=user_id)
         sections = parse_document(filename, content_bytes)
         chunks = chunk_sections(sections, source=filename)
         total = len(chunks)
@@ -60,7 +61,9 @@ async def process_ingestion_job(
             await redis_manager.set_job_status(job_id, result)
             return result
 
-        existing = await mongo_manager.existing_hashes([c.content_hash for c in chunks])
+        existing = await mongo_manager.existing_hashes(
+            [c.content_hash for c in chunks], user_id=user_id
+        )
         new_chunks = [c for c in chunks if c.content_hash not in existing]
         skipped = total - len(new_chunks)
 
@@ -72,6 +75,7 @@ async def process_ingestion_job(
             for chunk, vector in zip(new_chunks, vectors):
                 docs.append(
                     {
+                        "user_id": user_id,
                         "text": chunk.text,
                         "title": chunk.title,
                         "source": chunk.source,

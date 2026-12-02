@@ -1,14 +1,16 @@
 import React, { useCallback, useEffect, useState } from "react";
-import { MessageSquare, Upload } from "lucide-react";
+import { LogIn, LogOut, MessageSquare, Upload, User } from "lucide-react";
+import { AuthModal } from "./components/AuthModal";
 import { ChatWindow } from "./components/ChatWindow";
 import { DocumentViewerModal } from "./components/DocumentViewerModal";
 import { FrontPage } from "./components/FrontPage";
 import { IngestModal } from "./components/IngestModal";
 import { StageDetailPage } from "./components/StageDetailPage";
 import { TraceInspector } from "./components/TraceInspector";
-import { ChatMessage, DocumentSummary, TraceStep } from "./types";
+import { ChatMessage, DocumentSummary, TraceStep, UserProfile } from "./types";
 
 const API_BASE = import.meta.env.VITE_API_BASE_URL || "";
+const TOKEN_STORAGE_KEY = "traceops_token";
 
 type ActiveView = "frontpage" | "stage" | "chat";
 
@@ -24,21 +26,73 @@ export const App: React.FC = () => {
   const [documents, setDocuments] = useState<DocumentSummary[]>([]);
   const [selectedSources, setSelectedSources] = useState<string[]>([]);
   const [viewingSource, setViewingSource] = useState<string | null>(null);
+  const [token, setToken] = useState<string | null>(() => localStorage.getItem(TOKEN_STORAGE_KEY));
+  const [currentUser, setCurrentUser] = useState<UserProfile | null>(null);
+  const [authOpen, setAuthOpen] = useState(false);
+
+  const handleAuthSuccess = (newToken: string, user: UserProfile) => {
+    localStorage.setItem(TOKEN_STORAGE_KEY, newToken);
+    setToken(newToken);
+    setCurrentUser(user);
+  };
+
+  const handleLogout = () => {
+    localStorage.removeItem(TOKEN_STORAGE_KEY);
+    setToken(null);
+    setCurrentUser(null);
+    setDocuments([]);
+    setSelectedSources([]);
+    setViewingSource(null);
+  };
+
+  useEffect(() => {
+    if (!token) {
+      setCurrentUser(null);
+      return;
+    }
+    fetch(`${API_BASE}/api/auth/me`, {
+      headers: { Authorization: `Bearer ${token}` },
+    })
+      .then(async (res) => {
+        if (!res.ok) throw new Error("Unauthorized");
+        return (await res.json()) as UserProfile;
+      })
+      .then((user) => setCurrentUser(user))
+      .catch(() => {
+        localStorage.removeItem(TOKEN_STORAGE_KEY);
+        setToken(null);
+        setCurrentUser(null);
+      });
+  }, [token]);
 
   const fetchDocuments = useCallback(async () => {
+    if (!token) {
+      setDocuments([]);
+      return;
+    }
     try {
-      const res = await fetch(`${API_BASE}/api/documents`);
+      const res = await fetch(`${API_BASE}/api/documents`, {
+        headers: { Authorization: `Bearer ${token}` },
+      });
       if (!res.ok) return;
       const data = (await res.json()) as DocumentSummary[];
       setDocuments(data);
     } catch {
       // Keep existing list on transient network error
     }
-  }, []);
+  }, [token]);
 
   useEffect(() => {
     fetchDocuments();
   }, [fetchDocuments]);
+
+  const handleOpenIngest = () => {
+    if (!token) {
+      setAuthOpen(true);
+      return;
+    }
+    setIngestOpen(true);
+  };
 
   const handleToggleSource = (source: string) => {
     setSelectedSources((prev) =>
@@ -73,9 +127,14 @@ export const App: React.FC = () => {
         .slice(-6)
         .map((m) => ({ role: m.role, content: m.content }));
 
+      const headers: Record<string, string> = { "Content-Type": "application/json" };
+      if (token) {
+        headers.Authorization = `Bearer ${token}`;
+      }
+
       const response = await fetch(`${API_BASE}/api/chat/stream`, {
         method: "POST",
-        headers: { "Content-Type": "application/json" },
+        headers,
         body: JSON.stringify({
           query,
           history,
@@ -220,12 +279,40 @@ export const App: React.FC = () => {
           </nav>
 
           <button
-            onClick={() => setIngestOpen(true)}
+            onClick={handleOpenIngest}
             className="px-3 py-1.5 rounded-lg bg-neutral-950 hover:bg-neutral-900 border border-neutral-800 hover:border-neutral-600 text-xs font-medium text-white inline-flex items-center gap-1.5 transition"
           >
             <Upload className="w-3.5 h-3.5 text-white" />
             <span className="hidden sm:inline">Ingest Docs</span>
           </button>
+
+          {currentUser ? (
+            <div className="flex items-center gap-1.5 pl-2 border-l border-neutral-800">
+              <span
+                className="hidden md:inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-neutral-950 border border-neutral-800 text-xs text-neutral-300"
+                title={currentUser.email}
+              >
+                <User className="w-3 h-3 text-neutral-400" />
+                {currentUser.name || currentUser.email}
+              </span>
+              <button
+                onClick={handleLogout}
+                title="Sign out"
+                className="px-2.5 py-1.5 rounded-lg bg-neutral-950 hover:bg-neutral-900 border border-neutral-800 hover:border-neutral-600 text-xs font-medium text-neutral-300 hover:text-white inline-flex items-center gap-1.5 transition"
+              >
+                <LogOut className="w-3.5 h-3.5" />
+                <span className="hidden sm:inline">Sign Out</span>
+              </button>
+            </div>
+          ) : (
+            <button
+              onClick={() => setAuthOpen(true)}
+              className="px-3 py-1.5 rounded-lg bg-white hover:bg-neutral-200 text-xs font-semibold text-black inline-flex items-center gap-1.5 transition"
+            >
+              <LogIn className="w-3.5 h-3.5" />
+              <span>Sign In</span>
+            </button>
+          )}
         </div>
       </header>
 
@@ -233,7 +320,7 @@ export const App: React.FC = () => {
       {activeView === "frontpage" ? (
         <FrontPage
           onLaunchChat={() => setActiveView("chat")}
-          onOpenIngest={() => setIngestOpen(true)}
+          onOpenIngest={handleOpenIngest}
           onSelectStage={(stageId) => {
             setSelectedStageId(stageId);
             setActiveView("stage");
@@ -286,13 +373,21 @@ export const App: React.FC = () => {
           fetchDocuments();
         }}
         apiBaseUrl={API_BASE}
+        token={token}
       />
       <DocumentViewerModal
         source={viewingSource}
         apiBaseUrl={API_BASE}
+        token={token}
         isSelected={viewingSource ? selectedSources.includes(viewingSource) : false}
         onToggleSelect={handleToggleSource}
         onClose={() => setViewingSource(null)}
+      />
+      <AuthModal
+        isOpen={authOpen}
+        onClose={() => setAuthOpen(false)}
+        apiBaseUrl={API_BASE}
+        onAuthSuccess={handleAuthSuccess}
       />
     </div>
   );

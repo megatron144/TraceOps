@@ -6,9 +6,10 @@ interface IngestModalProps {
   isOpen: boolean;
   onClose: () => void;
   apiBaseUrl: string;
+  token: string | null;
 }
 
-export const IngestModal: React.FC<IngestModalProps> = ({ isOpen, onClose, apiBaseUrl }) => {
+export const IngestModal: React.FC<IngestModalProps> = ({ isOpen, onClose, apiBaseUrl, token }) => {
   const [dragActive, setDragActive] = useState(false);
   const [jobs, setJobs] = useState<JobStatus[]>([]);
   const [error, setError] = useState<string | null>(null);
@@ -51,6 +52,7 @@ export const IngestModal: React.FC<IngestModalProps> = ({ isOpen, onClose, apiBa
         formData.append("file", file);
         const res = await fetch(`${apiBaseUrl}/api/ingest`, {
           method: "POST",
+          headers: token ? { Authorization: `Bearer ${token}` } : undefined,
           body: formData,
         });
         if (!res.ok) {

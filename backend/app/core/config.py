@@ -100,6 +100,11 @@ class Settings(BaseSettings):
     rate_limit_chat_per_minute: int = 20
     rate_limit_ingest_per_minute: int = 10
 
+    # Authentication (JWT)
+    jwt_secret_key: str = "traceops-dev-secret-change-in-production"
+    jwt_algorithm: str = "HS256"
+    jwt_expire_minutes: int = 60 * 24 * 7
+
     @model_validator(mode="after")
     def _apply_openai_embedding_defaults(self) -> "Settings":
         """Use cloud embedding defaults when provider is openai/gemini and model wasn't overridden."""

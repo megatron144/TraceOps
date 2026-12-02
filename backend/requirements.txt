@@ -5,6 +5,7 @@ pydantic>=2.10.0,<3.0.0
 pydantic-settings>=2.6.0,<3.0.0
 python-multipart>=0.0.18
 sse-starlette>=2.1.0
+PyJWT>=2.9.0
 
 # --- LangChain & LangGraph ---
 langgraph>=0.2.50

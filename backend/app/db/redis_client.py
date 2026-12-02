@@ -44,7 +44,9 @@ class RedisManager:
 
     @staticmethod
     def build_cache_key(
-        query: str, source_filter: Optional[Union[str, List[str]]] = None
+        query: str,
+        source_filter: Optional[Union[str, List[str]]] = None,
+        user_id: Optional[str] = None,
     ) -> str:
         if isinstance(source_filter, list):
             cleaned = sorted({s.strip() for s in source_filter if s and s.strip()})
@@ -53,16 +55,20 @@ class RedisManager:
             scope = source_filter.strip()
         else:
             scope = "all"
-        normalized = f"{query.strip().lower()}::{scope}"
+        owner = user_id or "guest"
+        normalized = f"{owner}::{query.strip().lower()}::{scope}"
         digest = hashlib.sha256(normalized.encode("utf-8")).hexdigest()
         return f"opsgraph:cache:{digest}"
 
     async def get_cached_response(
-        self, query: str, source_filter: Optional[Union[str, List[str]]] = None
+        self,
+        query: str,
+        source_filter: Optional[Union[str, List[str]]] = None,
+        user_id: Optional[str] = None,
     ) -> Optional[Dict[str, Any]]:
         try:
             client = await self.connect()
-            key = self.build_cache_key(query, source_filter)
+            key = self.build_cache_key(query, source_filter, user_id=user_id)
             raw = await client.get(key)
             if raw:
                 return json.loads(raw)
@@ -75,11 +81,12 @@ class RedisManager:
         query: str,
         payload: Dict[str, Any],
         source_filter: Optional[Union[str, List[str]]] = None,
+        user_id: Optional[str] = None,
     ) -> None:
         try:
             settings = get_settings()
             client = await self.connect()
-            key = self.build_cache_key(query, source_filter)
+            key = self.build_cache_key(query, source_filter, user_id=user_id)
             await client.setex(key, settings.cache_ttl_seconds, json.dumps(payload))
         except RedisError as exc:
             logger.warning("Redis cache set failed: %s", exc)

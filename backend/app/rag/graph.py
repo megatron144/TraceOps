@@ -109,6 +109,7 @@ async def run_rag_pipeline(
     query: str,
     source_filter: str | list[str] | None = None,
     history: list[dict[str, str]] | None = None,
+    user_id: str | None = None,
 ) -> Dict[str, Any]:
     """Execute the full RAG graph and return the final state."""
     graph = get_compiled_graph()
@@ -116,6 +117,7 @@ async def run_rag_pipeline(
         "query": query,
         "history": history or [],
         "source_filter": source_filter,
+        "user_id": user_id,
         "kb_docs": [],
         "web_docs": [],
         "rewritten_queries": [],
@@ -129,6 +131,7 @@ async def stream_rag_pipeline(
     query: str,
     source_filter: str | list[str] | None = None,
     history: list[dict[str, str]] | None = None,
+    user_id: str | None = None,
 ) -> AsyncIterator[Dict[str, Any]]:
     """
     Stream LangGraph node updates as structured events for SSE consumption.
@@ -139,6 +142,7 @@ async def stream_rag_pipeline(
         "query": query,
         "history": history or [],
         "source_filter": source_filter,
+        "user_id": user_id,
         "kb_docs": [],
         "web_docs": [],
         "rewritten_queries": [],

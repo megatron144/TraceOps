@@ -82,24 +82,82 @@ class MongoManager:
             raise RuntimeError("MongoDB not connected. Call connect() first.")
         return self._db["raw_documents"]
 
+    @property
+    def users_collection(self) -> AsyncIOMotorCollection:
+        if self._db is None:
+            raise RuntimeError("MongoDB not connected. Call connect() first.")
+        return self._db["users"]
+
     async def ensure_indexes(self) -> None:
-        """Create standard B-tree indexes for deduplication and audit queries."""
+        """Create standard B-tree indexes for deduplication, users, and audit queries."""
         try:
             await self.connect()
-            await self.chunks_collection.create_index("content_hash", unique=True)
-            await self.chunks_collection.create_index("source")
-            await self.raw_documents_collection.create_index("source", unique=True)
+            # Drop legacy single-field unique indexes if they exist so users can share filenames/content
+            for coll, idx_name in (
+                (self.chunks_collection, "content_hash_1"),
+                (self.raw_documents_collection, "source_1"),
+            ):
+                try:
+                    info = await coll.index_information()
+                    if idx_name in info and info[idx_name].get("unique"):
+                        await coll.drop_index(idx_name)
+                except PyMongoError:
+                    pass
+
+            await self.chunks_collection.create_index([("user_id", 1), ("content_hash", 1)], unique=True)
+            await self.chunks_collection.create_index([("user_id", 1), ("source", 1)])
+            await self.raw_documents_collection.create_index([("user_id", 1), ("source", 1)], unique=True)
+            await self.users_collection.create_index("email", unique=True)
             await self.audit_collection.create_index("created_at")
             logger.info("MongoDB standard indexes verified")
         except PyMongoError as exc:
             logger.warning("Could not verify MongoDB indexes: %s", exc)
 
-    async def existing_hashes(self, hashes: List[str]) -> set[str]:
-        """Return subset of content_hash values already stored in MongoDB."""
+    async def create_user(self, email: str, password_hash: str, name: str = "") -> Optional[Dict[str, Any]]:
+        """Create a new user account in MongoDB; returns None if email already exists."""
+        normalized_email = email.strip().lower()
+        doc = {
+            "email": normalized_email,
+            "password_hash": password_hash,
+            "name": name.strip() or normalized_email.split("@")[0],
+            "created_at": datetime.now(timezone.utc),
+        }
+        try:
+            res = await self.users_collection.insert_one(doc)
+            return {
+                "id": str(res.inserted_id),
+                "email": doc["email"],
+                "name": doc["name"],
+            }
+        except PyMongoError as exc:
+            if getattr(exc, "code", None) == 11000:
+                return None
+            raise
+
+    async def get_user_by_email(self, email: str) -> Optional[Dict[str, Any]]:
+        """Fetch user record (including password_hash) by email."""
+        normalized_email = email.strip().lower()
+        doc = await self.users_collection.find_one({"email": normalized_email})
+        if not doc:
+            return None
+        return {
+            "id": str(doc["_id"]),
+            "email": doc["email"],
+            "name": doc.get("name", ""),
+            "password_hash": doc["password_hash"],
+        }
+
+    async def existing_hashes(
+        self, hashes: List[str], user_id: Optional[str] = None
+    ) -> set[str]:
+        """Return subset of content_hash values already stored for this user."""
         if not hashes:
             return set()
+        query: Dict[str, Any] = {"content_hash": {"$in": hashes}}
+        if user_id is not None:
+            query["user_id"] = user_id
         cursor = self.chunks_collection.find(
-            {"content_hash": {"$in": hashes}},
+            query,
             {"content_hash": 1, "_id": 0},
         )
         return {doc["content_hash"] async for doc in cursor}
@@ -110,8 +168,11 @@ class MongoManager:
             return 0
         inserted = 0
         for doc in documents:
+            filter_key: Dict[str, Any] = {"content_hash": doc["content_hash"]}
+            if "user_id" in doc:
+                filter_key["user_id"] = doc["user_id"]
             res = await self.chunks_collection.update_one(
-                {"content_hash": doc["content_hash"]},
+                filter_key,
                 {"$setOnInsert": doc},
                 upsert=True,
             )
@@ -126,16 +187,22 @@ class MongoManager:
         top_k: int = 15,
         source_filter: Optional[Union[str, List[str]]] = None,
         rrf_k: int = 60,
+        user_id: Optional[str] = None,
     ) -> List[Dict[str, Any]]:
         """
         Execute MongoDB Atlas Vector Search + BM25 Text Search and fuse via
-        Reciprocal Rank Fusion (RRF). Falls back gracefully if Atlas search indexes
-        are unavailable (e.g., local MongoDB).
+        Reciprocal Rank Fusion (RRF), scoped strictly to user_id.
         """
+        if not user_id:
+            return []
+
         settings = get_settings()
         vector_results: List[Dict[str, Any]] = []
         text_results: List[Dict[str, Any]] = []
         source_clause = _build_source_clause(source_filter)
+        owner_filter: Dict[str, Any] = {"user_id": user_id}
+        if source_clause:
+            owner_filter.update(source_clause)
 
         # 1. Atlas Vector Search
         try:
@@ -145,9 +212,8 @@ class MongoManager:
                 "queryVector": query_embedding,
                 "numCandidates": min(top_k * 10, 150),
                 "limit": top_k,
+                "filter": owner_filter,
             }
-            if source_clause:
-                vector_stage["filter"] = source_clause
 
             vector_pipeline = [
                 {"$vectorSearch": vector_stage},
@@ -179,26 +245,23 @@ class MongoManager:
                     "path": ["text", "title", "source"],
                 },
             }
-            text_pipeline: List[Dict[str, Any]] = [{"$search": search_stage}]
-            if source_clause:
-                text_pipeline.append({"$match": source_clause})
-            text_pipeline.extend(
-                [
-                    {"$limit": top_k},
-                    {
-                        "$project": {
-                            "_id": 1,
-                            "text": 1,
-                            "title": 1,
-                            "source": 1,
-                            "chunk_index": 1,
-                            "content_hash": 1,
-                            "metadata": 1,
-                            "score": {"$meta": "searchScore"},
-                        }
-                    },
-                ]
-            )
+            text_pipeline: List[Dict[str, Any]] = [
+                {"$search": search_stage},
+                {"$match": owner_filter},
+                {"$limit": top_k},
+                {
+                    "$project": {
+                        "_id": 1,
+                        "text": 1,
+                        "title": 1,
+                        "source": 1,
+                        "chunk_index": 1,
+                        "content_hash": 1,
+                        "metadata": 1,
+                        "score": {"$meta": "searchScore"},
+                    }
+                },
+            ]
             text_results = await self.chunks_collection.aggregate(text_pipeline).to_list(
                 length=top_k
             )
@@ -207,7 +270,9 @@ class MongoManager:
 
         # 3. Local regex fallback if Atlas search indexes are not provisioned
         if not vector_results and not text_results:
-            return await self._local_keyword_fallback(query_text, top_k, source_filter)
+            return await self._local_keyword_fallback(
+                query_text, top_k, source_filter, user_id=user_id
+            )
 
         # 4. Reciprocal Rank Fusion (RRF)
         fused: Dict[str, Dict[str, Any]] = {}
@@ -229,11 +294,17 @@ class MongoManager:
         query_text: str,
         top_k: int,
         source_filter: Optional[Union[str, List[str]]],
+        user_id: Optional[str] = None,
     ) -> List[Dict[str, Any]]:
         """Lightweight fallback when running without Atlas Search indexes."""
+        if not user_id:
+            return []
         tokens = [t for t in query_text.split() if len(t) > 2][:6]
         source_clause = _build_source_clause(source_filter)
-        query: Dict[str, Any] = dict(source_clause) if source_clause else {}
+        base_filter: Dict[str, Any] = {"user_id": user_id}
+        if source_clause:
+            base_filter.update(source_clause)
+        query: Dict[str, Any] = dict(base_filter)
         if tokens:
             or_clauses: List[Dict[str, Any]] = []
             for tok in tokens:
@@ -252,7 +323,7 @@ class MongoManager:
             if not source_clause and docs:
                 seen_ids = {str(d["_id"]) for d in docs}
                 extra = (
-                    await self.chunks_collection.find({}, {"embedding": 0})
+                    await self.chunks_collection.find({"user_id": user_id}, {"embedding": 0})
                     .sort("created_at", -1)
                     .limit(fetch_limit)
                     .to_list(length=fetch_limit)
@@ -261,9 +332,8 @@ class MongoManager:
                     if str(d["_id"]) not in seen_ids:
                         docs.append(d)
                         seen_ids.add(str(d["_id"]))
-            # If keyword regex matched nothing, return recent chunks
+            # If keyword regex matched nothing, return recent chunks for this user
             if not docs:
-                base_filter = dict(source_clause) if source_clause else {}
                 docs = (
                     await self.chunks_collection.find(base_filter, {"embedding": 0})
                     .sort("created_at", -1)
@@ -278,10 +348,13 @@ class MongoManager:
             logger.warning("Local keyword fallback failed: %s", exc)
             return []
 
-    async def list_documents(self) -> List[Dict[str, Any]]:
-        """Return distinct ingested document sources with chunk counts."""
+    async def list_documents(self, user_id: Optional[str] = None) -> List[Dict[str, Any]]:
+        """Return distinct ingested document sources owned by user_id."""
+        if not user_id:
+            return []
         try:
             pipeline = [
+                {"$match": {"user_id": user_id}},
                 {
                     "$group": {
                         "_id": "$source",
@@ -307,9 +380,11 @@ class MongoManager:
             logger.warning("Failed to list documents: %s", exc)
             return []
 
-    async def save_raw_document(self, source: str, content_bytes: bytes) -> None:
+    async def save_raw_document(
+        self, source: str, content_bytes: bytes, user_id: Optional[str] = None
+    ) -> None:
         """Store original file bytes in MongoDB (up to 15 MB) for as-is rendering."""
-        if not content_bytes or len(content_bytes) > 15 * 1024 * 1024:
+        if not content_bytes or len(content_bytes) > 15 * 1024 * 1024 or not user_id:
             return
         guessed_type, _ = mimetypes.guess_type(source)
         content_type = guessed_type or "application/octet-stream"
@@ -317,9 +392,10 @@ class MongoManager:
             content_type = "text/markdown; charset=utf-8"
         try:
             await self.raw_documents_collection.update_one(
-                {"source": source},
+                {"user_id": user_id, "source": source},
                 {
                     "$set": {
+                        "user_id": user_id,
                         "source": source,
                         "content_type": content_type,
                         "size_bytes": len(content_bytes),
@@ -332,10 +408,16 @@ class MongoManager:
         except PyMongoError as exc:
             logger.warning("Failed to store raw document for %s: %s", source, exc)
 
-    async def get_raw_document(self, source: str) -> Optional[Dict[str, Any]]:
-        """Retrieve original file bytes and content type for a given source."""
+    async def get_raw_document(
+        self, source: str, user_id: Optional[str] = None
+    ) -> Optional[Dict[str, Any]]:
+        """Retrieve original file bytes and content type for a given source owned by user_id."""
+        if not user_id:
+            return None
         try:
-            doc = await self.raw_documents_collection.find_one({"source": source})
+            doc = await self.raw_documents_collection.find_one(
+                {"user_id": user_id, "source": source}
+            )
             if not doc:
                 return None
             return {
@@ -347,18 +429,24 @@ class MongoManager:
             logger.warning("Failed to fetch raw document for %s: %s", source, exc)
             return None
 
-    async def get_document_content(self, source: str) -> Optional[Dict[str, Any]]:
+    async def get_document_content(
+        self, source: str, user_id: Optional[str] = None
+    ) -> Optional[Dict[str, Any]]:
         """Return all ordered chunks and stitched full text for a given document source."""
+        if not user_id:
+            return None
         try:
             cursor = (
-                self.chunks_collection.find({"source": source}, {"embedding": 0})
+                self.chunks_collection.find(
+                    {"user_id": user_id, "source": source}, {"embedding": 0}
+                )
                 .sort("chunk_index", 1)
             )
             docs = await cursor.to_list(length=1000)
             if not docs:
                 return None
             raw_meta = await self.raw_documents_collection.find_one(
-                {"source": source}, {"_id": 0, "content_type": 1}
+                {"user_id": user_id, "source": source}, {"_id": 0, "content_type": 1}
             )
             chunks = [
                 {

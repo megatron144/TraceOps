@@ -68,6 +68,7 @@ async def test_kb_hit_flow():
         result = await graph.ainvoke(
             {
                 "query": "How do I mitigate Redis connection exhaustion?",
+                "user_id": "test-user",
                 "kb_docs": [],
                 "web_docs": [],
                 "rewritten_queries": [],
@@ -149,6 +150,7 @@ async def test_kb_miss_web_fallback_flow():
         result = await graph.ainvoke(
             {
                 "query": "What Redis version patches CVE-2025-12345?",
+                "user_id": "test-user",
                 "kb_docs": [],
                 "web_docs": [],
                 "rewritten_queries": [],

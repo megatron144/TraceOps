@@ -73,4 +73,16 @@ export interface DocumentContent {
   full_text: string;
 }
 
+export interface UserProfile {
+  id: string;
+  email: string;
+  name: string;
+}
+
+export interface AuthResponse {
+  access_token: string;
+  token_type: string;
+  user: UserProfile;
+}
+
 

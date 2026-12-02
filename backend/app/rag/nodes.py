@@ -159,6 +159,24 @@ async def hybrid_retrieve_node(state: AgentState) -> Dict[str, Any]:
     settings = get_settings()
     query = _retrieval_query(state)
     source_filter = state.get("source_filter")
+    user_id = state.get("user_id")
+
+    if not user_id:
+        elapsed = (time.perf_counter() - start) * 1000
+        return {
+            "kb_docs": [],
+            "trace": _append_trace(
+                state,
+                "hybrid_retrieve",
+                elapsed,
+                {
+                    "candidates_found": 0,
+                    "reranked_kept": 0,
+                    "sources": [],
+                    "guest_mode": True,
+                },
+            ),
+        }
 
     query_vec = await asyncio.to_thread(embed_query, query)
     candidates = await mongo_manager.hybrid_search(
@@ -166,6 +184,7 @@ async def hybrid_retrieve_node(state: AgentState) -> Dict[str, Any]:
         query_embedding=query_vec,
         top_k=settings.retrieval_top_k,
         source_filter=source_filter,
+        user_id=user_id,
     )
     sources = {d.get("source") for d in candidates if d.get("source")}
     if len(sources) > 1:

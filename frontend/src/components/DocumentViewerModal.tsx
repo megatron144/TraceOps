@@ -7,6 +7,7 @@ import { DocumentContent } from "../types";
 interface DocumentViewerModalProps {
   source: string | null;
   apiBaseUrl: string;
+  token: string | null;
   isSelected: boolean;
   onToggleSelect: (source: string) => void;
   onClose: () => void;
@@ -15,12 +16,14 @@ interface DocumentViewerModalProps {
 export const DocumentViewerModal: React.FC<DocumentViewerModalProps> = ({
   source,
   apiBaseUrl,
+  token,
   isSelected,
   onToggleSelect,
   onClose,
 }) => {
   const [doc, setDoc] = useState<DocumentContent | null>(null);
   const [rawText, setRawText] = useState<string | null>(null);
+  const [rawBlobUrl, setRawBlobUrl] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [viewMode, setViewMode] = useState<"original" | "chunks">("original");
@@ -30,14 +33,15 @@ export const DocumentViewerModal: React.FC<DocumentViewerModalProps> = ({
   const isMarkdown = Boolean(
     source && (source.toLowerCase().endsWith(".md") || source.toLowerCase().endsWith(".markdown"))
   );
-  const rawUrl = source
-    ? `${apiBaseUrl}/api/documents/${encodeURIComponent(source)}/raw`
-    : "";
 
   useEffect(() => {
     if (!source) {
       setDoc(null);
       setRawText(null);
+      setRawBlobUrl((prev) => {
+        if (prev) URL.revokeObjectURL(prev);
+        return null;
+      });
       setError(null);
       setSearchTerm("");
       setViewMode("original");
@@ -45,12 +49,21 @@ export const DocumentViewerModal: React.FC<DocumentViewerModalProps> = ({
     }
 
     let cancelled = false;
+    let createdBlobUrl: string | null = null;
     setLoading(true);
     setError(null);
     setRawText(null);
+    setRawBlobUrl((prev) => {
+      if (prev) URL.revokeObjectURL(prev);
+      return null;
+    });
     setViewMode("original");
 
-    fetch(`${apiBaseUrl}/api/documents/${encodeURIComponent(source)}/content`)
+    const authHeaders: HeadersInit = token ? { Authorization: `Bearer ${token}` } : {};
+
+    fetch(`${apiBaseUrl}/api/documents/${encodeURIComponent(source)}/content`, {
+      headers: authHeaders,
+    })
       .then(async (res) => {
         if (!res.ok) {
           const data = await res.json().catch(() => ({}));
@@ -61,12 +74,19 @@ export const DocumentViewerModal: React.FC<DocumentViewerModalProps> = ({
       .then(async (data) => {
         if (cancelled) return;
         setDoc(data);
-        if (data.has_raw && !source.toLowerCase().endsWith(".pdf")) {
+        if (data.has_raw) {
           const rawRes = await fetch(
-            `${apiBaseUrl}/api/documents/${encodeURIComponent(source)}/raw`
+            `${apiBaseUrl}/api/documents/${encodeURIComponent(source)}/raw`,
+            { headers: authHeaders }
           );
           if (rawRes.ok && !cancelled) {
-            setRawText(await rawRes.text());
+            if (source.toLowerCase().endsWith(".pdf")) {
+              const blob = await rawRes.blob();
+              createdBlobUrl = URL.createObjectURL(blob);
+              setRawBlobUrl(createdBlobUrl);
+            } else {
+              setRawText(await rawRes.text());
+            }
           }
         }
       })
@@ -81,8 +101,9 @@ export const DocumentViewerModal: React.FC<DocumentViewerModalProps> = ({
 
     return () => {
       cancelled = true;
+      if (createdBlobUrl) URL.revokeObjectURL(createdBlobUrl);
     };
-  }, [source, apiBaseUrl]);
+  }, [source, apiBaseUrl, token]);
 
   useEffect(() => {
     if (!source) return;
@@ -120,9 +141,9 @@ export const DocumentViewerModal: React.FC<DocumentViewerModalProps> = ({
           </div>
 
           <div className="flex items-center gap-2 shrink-0">
-            {doc?.has_raw && (
+            {doc?.has_raw && rawBlobUrl && (
               <a
-                href={rawUrl}
+                href={rawBlobUrl}
                 target="_blank"
                 rel="noreferrer"
                 className="px-2.5 py-1.5 rounded-lg text-xs font-medium inline-flex items-center gap-1.5 border border-neutral-800 hover:border-neutral-600 text-neutral-300 hover:text-white transition"
@@ -207,9 +228,9 @@ export const DocumentViewerModal: React.FC<DocumentViewerModalProps> = ({
               {error}
             </div>
           ) : !doc ? null : viewMode === "original" ? (
-            isPdf && doc.has_raw ? (
+            isPdf && doc.has_raw && rawBlobUrl ? (
               <iframe
-                src={rawUrl}
+                src={rawBlobUrl}
                 title={source}
                 className="w-full h-full min-h-[60vh] rounded-xl border border-neutral-800 bg-white"
               />
