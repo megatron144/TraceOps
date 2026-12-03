@@ -261,7 +261,7 @@ export const FrontPage: React.FC<FrontPageProps> = ({
 
               <button
                 type="button"
-                onClick={() => onSelectStage("router")}
+                onClick={() => onSelectStage("orchestrator")}
                 className="lg:col-span-3 p-4 rounded-xl bg-white hover:bg-neutral-200 text-black border border-white text-left space-y-1.5 transition"
               >
                 <div className="flex items-center justify-between">
@@ -284,7 +284,7 @@ export const FrontPage: React.FC<FrontPageProps> = ({
             <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
               <button
                 type="button"
-                onClick={() => onSelectStage("ingestion")}
+                onClick={() => onSelectStage("arq_worker")}
                 className="p-4 rounded-xl bg-black border border-neutral-800 hover:border-white text-left space-y-1.5 transition group"
               >
                 <div className="flex items-center justify-between">
@@ -302,7 +302,7 @@ export const FrontPage: React.FC<FrontPageProps> = ({
 
               <button
                 type="button"
-                onClick={() => onSelectStage("hybrid_retrieve")}
+                onClick={() => onSelectStage("mongodb_atlas")}
                 className="p-4 rounded-xl bg-black border border-neutral-800 hover:border-white text-left space-y-1.5 transition group"
               >
                 <div className="flex items-center justify-between">
@@ -320,7 +320,7 @@ export const FrontPage: React.FC<FrontPageProps> = ({
 
               <button
                 type="button"
-                onClick={() => onSelectStage("grader")}
+                onClick={() => onSelectStage("groq_llm")}
                 className="p-4 rounded-xl bg-black border border-neutral-800 hover:border-white text-left space-y-1.5 transition group"
               >
                 <div className="flex items-center justify-between">
@@ -338,7 +338,7 @@ export const FrontPage: React.FC<FrontPageProps> = ({
 
               <button
                 type="button"
-                onClick={() => onSelectStage("tavily")}
+                onClick={() => onSelectStage("tavily_search")}
                 className="p-4 rounded-xl bg-black border border-neutral-800 hover:border-white text-left space-y-1.5 transition group"
               >
                 <div className="flex items-center justify-between">

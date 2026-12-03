@@ -1,6 +1,6 @@
 import React from "react";
 import { ArrowLeft, ArrowRight, CheckCircle2, Play, Zap } from "lucide-react";
-import { STAGE_ORDER, STAGES } from "../data/stages";
+import { ARCH_ORDER, STAGE_ORDER, STAGES } from "../data/stages";
 
 interface StageDetailPageProps {
   stageId: string;
@@ -16,6 +16,8 @@ export const StageDetailPage: React.FC<StageDetailPageProps> = ({
   onTryPrompt,
 }) => {
   const stage = STAGES[stageId] || STAGES.tavily;
+  const isArchPage = (ARCH_ORDER as readonly string[]).includes(stage.id);
+  const navOrder = isArchPage ? ARCH_ORDER : STAGE_ORDER;
 
   return (
     <div className="flex-1 overflow-y-auto bg-black text-white">
@@ -31,7 +33,7 @@ export const StageDetailPage: React.FC<StageDetailPageProps> = ({
           </button>
 
           <div className="flex flex-wrap items-center gap-1.5">
-            {STAGE_ORDER.map((id) => {
+            {navOrder.map((id) => {
               const item = STAGES[id];
               const active = id === stage.id;
               return (
@@ -44,7 +46,7 @@ export const StageDetailPage: React.FC<StageDetailPageProps> = ({
                       : "bg-neutral-950 text-neutral-400 border-neutral-800 hover:text-white hover:border-neutral-600"
                   }`}
                 >
-                  {item.stepNumber}. {item.title}
+                  {isArchPage ? item.title : `${item.stepNumber}. ${item.title}`}
                 </button>
               );
             })}
@@ -54,11 +56,7 @@ export const StageDetailPage: React.FC<StageDetailPageProps> = ({
         {/* Stage Header */}
         <section className="space-y-4">
           <div className="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-neutral-950 border border-neutral-700 text-xs font-semibold text-white">
-            <span>
-              {stage.stepNumber === "Client" || stage.stepNumber === "API"
-                ? stage.stepNumber
-                : `Stage ${stage.stepNumber}`}
-            </span>
+            <span>{isArchPage ? stage.stepNumber : `Stage ${stage.stepNumber}`}</span>
             <span className="text-neutral-500">·</span>
             <span className="text-neutral-300 font-normal">{stage.subtitle}</span>
           </div>

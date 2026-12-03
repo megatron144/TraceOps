@@ -292,7 +292,161 @@ export const STAGES: Record<string, StageDetail> = {
       },
     ],
   },
+  orchestrator: {
+    id: "orchestrator",
+    stepNumber: "Orchestrator",
+    title: "LangGraph StateGraph",
+    subtitle: "Stateful Agentic RAG & Conditional Routing",
+    summary:
+      "LangGraph orchestrates the entire reasoning lifecycle as a typed StateGraph—routing queries, fusing retrieval results, grading evidence sufficiency, rewriting failed queries, and triggering Tavily web fallback.",
+    howItWorks: [
+      "Maintains a typed AgentState (query, history, source_filter, user_id, kb_docs, web_docs, grades, trace).",
+      "Dispatches conditional edges after the router, kb_grader, and web_grader nodes.",
+      "Streams each node transition in real time over SSE so the Trace Inspector updates live.",
+    ],
+    technicalSpecs: [
+      { label: "Framework", value: "LangGraph StateGraph" },
+      { label: "Nodes", value: "router, hybrid_retrieve, kb_grader, query_rewriter, tavily_search, web_grader, generators" },
+      { label: "Max Retries", value: "2 web rewrite loops before abstain" },
+      { label: "Streaming", value: "astream(stream_mode='updates')" },
+    ],
+    triggerConditions: [
+      "Invoked on every non-cached /api/chat or /api/chat/stream request.",
+    ],
+    examples: [
+      {
+        prompt: "Compare our internal Redis runbook with the latest Redis 7.2 security advisory.",
+        reason: "Exercises multi-hop routing across internal KB retrieval and external Tavily fallback.",
+        outcome: "Produces a HYBRID response citing both private docs and live web sources.",
+      },
+    ],
+  },
+  arq_worker: {
+    id: "arq_worker",
+    stepNumber: "Ingestion",
+    title: "arq Worker + Redis",
+    subtitle: "Async Parsing, SHA-256 Deduplication & Job Tracking",
+    summary:
+      "Background ingestion workers decouple file parsing, chunking, and embedding from HTTP requests using Redis and arq, with an automatic inline asyncio fallback if Redis is unavailable.",
+    howItWorks: [
+      "Parses Markdown by headings, PDFs by page/paragraph, and Python/JS/TS files by AST symbols.",
+      "Stores the original file bytes (up to 15 MB) in MongoDB raw_documents for native as-is viewing.",
+      "Deduplicates chunks per user via SHA-256 content_hash before calling the embedding model.",
+      "Tracks live job status (queued → processing → completed/failed) in Redis.",
+    ],
+    technicalSpecs: [
+      { label: "Queue", value: "Redis + arq WorkerSettings" },
+      { label: "Deduplication", value: "Per-user SHA-256 content_hash" },
+      { label: "Raw Storage", value: "MongoDB raw_documents (up to 15 MB)" },
+      { label: "TTL Init", value: "Sets last_accessed_at on upload" },
+    ],
+    triggerConditions: [
+      "Triggered by POST /api/ingest for authenticated users.",
+    ],
+    examples: [
+      {
+        prompt: "What functions are defined in our uploaded Python service?",
+        reason: "Queries AST-parsed function and class chunks produced by the arq ingestion worker.",
+        outcome: "Retrieves exact function signatures and docstrings from your codebase.",
+      },
+    ],
+  },
+  mongodb_atlas: {
+    id: "mongodb_atlas",
+    stepNumber: "Storage",
+    title: "MongoDB Atlas",
+    subtitle: "Vector Search + BM25 + RRF + 3-Day TTL",
+    summary:
+      "MongoDB Atlas stores user accounts, vectorized knowledge chunks, original raw files, and audit logs—powering hybrid Vector + BM25 search with Reciprocal Rank Fusion and automatic 3-day inactivity cleanup.",
+    howItWorks: [
+      "Runs parallel Atlas $vectorSearch (cosine similarity) and $search (BM25) scoped strictly to user_id and source_filter.",
+      "Fuses rankings via Reciprocal Rank Fusion (RRF, k=60) and falls back cleanly to regex search on local MongoDB.",
+      "Enforces a 3-day TTL index on last_accessed_at (refreshed on query or view) to keep storage lean.",
+    ],
+    technicalSpecs: [
+      { label: "Collections", value: "knowledge_chunks, raw_documents, users, audit_logs" },
+      { label: "Fusion", value: "Reciprocal Rank Fusion (k=60)" },
+      { label: "Isolation", value: "Compound indexes scoped by user_id" },
+      { label: "Auto Expiry", value: "3-day TTL on last_accessed_at" },
+    ],
+    triggerConditions: [
+      "Queried on every KB retrieval, document list/view/delete, and user authentication request.",
+    ],
+    examples: [
+      {
+        prompt: "Find all references to circuit breakers in my uploaded docs.",
+        reason: "Combines semantic vector similarity with exact BM25 keyword matching in MongoDB Atlas.",
+        outcome: "Returns RRF-ranked chunks scoped strictly to your account.",
+      },
+    ],
+  },
+  groq_llm: {
+    id: "groq_llm",
+    stepNumber: "LLM",
+    title: "Groq LLM",
+    subtitle: "Structured Routing, Evidence Grading & Grounded Synthesis",
+    summary:
+      "Groq's high-speed inference powers structured query routing, KB/Web evidence sufficiency grading, query rewriting, and grounded citation synthesis.",
+    howItWorks: [
+      "Uses Pydantic structured outputs (RouteDecision, EvidenceGrade, RewrittenQuery) for deterministic control flow.",
+      "Grades retrieved KB and Web chunks on a 0.0–1.0 sufficiency scale before generating an answer.",
+      "Synthesizes final answers with strict inline [1], [2] citations pointing only to verified evidence.",
+    ],
+    technicalSpecs: [
+      { label: "Provider", value: "Groq Cloud API (langchain-groq)" },
+      { label: "Structured Schemas", value: "RouteDecision, EvidenceGrade, RewrittenQuery" },
+      { label: "Grounding", value: "Citation-enforced prompts + Abstain fallback" },
+    ],
+    triggerConditions: [
+      "Called at router, kb_grader, query_rewriter, web_grader, and generator nodes.",
+    ],
+    examples: [
+      {
+        prompt: "Why is our Kubernetes pod stuck in CrashLoopBackOff?",
+        reason: "Groq grades internal runbook evidence and synthesizes step-by-step remediation.",
+        outcome: "Delivers fast, structured triage steps grounded in your docs.",
+      },
+    ],
+  },
+  tavily_search: {
+    id: "tavily_search",
+    stepNumber: "Web Search",
+    title: "Tavily Web Search",
+    subtitle: "Live External Fallback & Cited Web Context",
+    summary:
+      "Tavily provides real-time external web search whenever the router detects an external query, a guest user asks a question, or internal KB evidence is graded insufficient.",
+    howItWorks: [
+      "Receives a keyword-optimized query from query_rewriter (or directly from router for external_web).",
+      "Fetches top live web results with titles, URLs, snippets, and relevance scores.",
+      "Feeds results to web_grader; if sufficient, web_hybrid_generator cites both KB and Web sources.",
+    ],
+    technicalSpecs: [
+      { label: "Client", value: "tavily-python (advanced search depth)" },
+      { label: "Max Results", value: "5 live web documents per search" },
+      { label: "Output Mode", value: "WEB or HYBRID with clickable URLs" },
+    ],
+    triggerConditions: [
+      "Triggered on external_web routes, guest queries, or when kb_grader marks KB evidence insufficient.",
+    ],
+    examples: [
+      {
+        prompt: "What is the latest stable release of FastAPI?",
+        reason: "Requires live external documentation beyond static internal runbooks.",
+        outcome: "Returns up-to-date web search results with verified source URLs.",
+      },
+    ],
+  },
 };
+
+export const ARCH_ORDER = [
+  "client",
+  "api",
+  "orchestrator",
+  "arq_worker",
+  "mongodb_atlas",
+  "groq_llm",
+  "tavily_search",
+] as const;
 
 export const STAGE_ORDER = [
   "ingestion",
