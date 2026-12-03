@@ -4,24 +4,35 @@ TraceOps is a production-ready engineering and incident-response assistant that 
 
 ---
 
+## Key Capabilities
+
+- **Private User Accounts & JWT Isolation**: Built-in email/password registration and login (`HS256` JWT + `scrypt` hashing). Every uploaded document, chunk, raw file, and Redis cache entry is scoped to `user_id` so users only view and query their own docs (guests can still use live Web Search).
+- **Multi-Document Scope & Native "As-Is" Viewer**: Target specific files or all docs in the `Docs` selector, and inspect original PDFs (native `<iframe>`), rendered Markdown, or code/text files directly in the viewer modal without losing chat state.
+- **3-Day Auto-Cleanup & Manual Deletion**: MongoDB TTL indexes on `last_accessed_at` automatically remove unused documents after 3 days of inactivity (`DOCUMENT_TTL_DAYS=3`, refreshed on query or view), and users can delete any document at will (`DELETE /api/documents/{source}`).
+- **Self-Correcting Hybrid RAG**: Combines dense Vector Search + Atlas BM25 via Reciprocal Rank Fusion (RRF), Cross-Encoder reranking, LLM evidence grading, and automatic query rewriting + Tavily web fallback.
+- **Render Free Tier (512 MB RAM) Ready**: Supports disabling local PyTorch models (`ENABLE_LOCAL_MODELS=false` + `EMBEDDING_PROVIDER=openai`), split `requirements.txt` / `requirements-dev.txt`, and single-service `backend/start.sh` (`arq` + `uvicorn`).
+
+---
+
 ## Architecture
 
 ```text
 ┌────────────────────┐      SSE (/api/chat/stream)      ┌──────────────────────────────┐
 │  React 18 + Vite   │ ◄──────────────────────────────► │       FastAPI + Uvicorn      │
-│  Chat + Trace UI   │                                  └──────────────┬───────────────┘
-└────────────────────┘                                                 │
+│  Auth + Docs + UI  │      JWT Bearer Auth             │  /api/auth, /api/documents   │
+└────────────────────┘                                  └──────────────┬───────────────┘
+                                                                       │
                                                                        ▼
 ┌────────────────────┐      arq Worker                  ┌──────────────────────────────┐
 │  Ingest Pipeline   │ ◄────(Redis Queue)─────────────► │     LangGraph StateGraph     │
 │  AST / MD / PDF    │                                  │  Router -> Retrieve -> Grade │
-│  SHA-256 Dedup     │                                  │  -> Rewrite -> Tavily -> Gen │
+│  SHA-256 + Raw DB  │                                  │  -> Rewrite -> Tavily -> Gen │
 └─────────┬──────────┘                                  └──────┬───────────────┬───────┘
           │                                                    │               │
           ▼                                                    ▼               ▼
 ┌──────────────────────────────────────────┐          ┌──────────────┐  ┌─────────────┐
 │   MongoDB Atlas (Vector + BM25 + RRF)    │          │  Groq LLM    │  │   Tavily    │
-│   + Cross-Encoder (ms-marco-MiniLM-L-6)  │          │  gpt-oss-20b │  │ Web Search  │
+│   + 3-Day TTL + Cross-Encoder Reranker   │          │  gpt-oss-20b │  │ Web Search  │
 └──────────────────────────────────────────┘          └──────────────┘  └─────────────┘
 ```
 
@@ -32,7 +43,7 @@ TraceOps is a production-ready engineering and incident-response assistant that 
 ### 1. Environment Setup
 ```bash
 cp .env.example .env
-# Fill in GROQ_API_KEY, TAVILY_API_KEY, and MONGODB_URI
+# Fill in GROQ_API_KEY, TAVILY_API_KEY, MONGODB_URI, and JWT_SECRET_KEY
 ```
 
 ### 2. Run Full Stack with Docker Compose
@@ -47,7 +58,7 @@ docker compose up --build
 ```bash
 cd backend
 python -m venv .venv && source .venv/bin/activate
-pip install -r requirements.txt
+pip install -r requirements-dev.txt
 uvicorn app.main:app --reload --port 8000
 ```
 **Worker (separate terminal):**
@@ -69,6 +80,7 @@ npm run dev
 Create these two indexes on your `opsgraph.knowledge_chunks` collection in MongoDB Atlas:
 
 1. **Vector Search Index (`vector_index`):**
+*(Use `numDimensions: 1536` if using OpenAI `text-embedding-3-small`, or `384` for `all-MiniLM-L6-v2`.)*
 ```json
 {
   "fields": [
@@ -77,6 +89,10 @@ Create these two indexes on your `opsgraph.knowledge_chunks` collection in Mongo
       "path": "embedding",
       "numDimensions": 384,
       "similarity": "cosine"
+    },
+    {
+      "type": "filter",
+      "path": "user_id"
     },
     {
       "type": "filter",
@@ -107,7 +123,7 @@ Create these two indexes on your `opsgraph.knowledge_chunks` collection in Mongo
 ### Unit Tests (Pytest)
 ```bash
 cd backend
-pytest -v
+.venv/bin/python3 -m pytest tests/ -v
 ```
 
 ### RAGAS Benchmark
@@ -115,4 +131,3 @@ pytest -v
 cd backend
 python eval/benchmark.py --dataset eval/sample_dataset.json
 ```
-

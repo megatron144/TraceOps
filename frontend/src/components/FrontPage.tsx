@@ -4,12 +4,15 @@ import {
   CheckCircle2,
   Cpu,
   Database,
+  Eye,
   FileCode2,
   GitBranch,
   Globe,
   Layers,
+  Lock,
   Search,
   ShieldCheck,
+  Trash2,
   Upload,
   Zap,
 } from "lucide-react";
@@ -56,6 +59,24 @@ const FEATURES = [
     title: "Real-Time SSE & Redis Caching",
     description:
       "Streams tokens, node transitions, and grounded citations over Server-Sent Events with fast Redis response caching.",
+  },
+  {
+    icon: <Lock className="w-5 h-5" />,
+    title: "Private Accounts & JWT Isolation",
+    description:
+      "Email/password accounts with JWT auth ensure each user only views, selects, and queries their own uploaded documents.",
+  },
+  {
+    icon: <Eye className="w-5 h-5" />,
+    title: "Multi-Doc Scope & Native Viewer",
+    description:
+      "Target specific files for evaluation and inspect original PDFs, rendered Markdown, or code as-is without leaving your chat.",
+  },
+  {
+    icon: <Trash2 className="w-5 h-5" />,
+    title: "3-Day Auto-Cleanup & Manual Delete",
+    description:
+      "Unused documents automatically expire after 3 days of inactivity via MongoDB TTL indexes, or delete any file instantly at will.",
   },
 ];
 
