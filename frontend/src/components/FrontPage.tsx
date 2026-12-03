@@ -219,7 +219,7 @@ export const FrontPage: React.FC<FrontPageProps> = ({
             <div className="grid grid-cols-1 lg:grid-cols-11 gap-4 items-center">
               <button
                 type="button"
-                onClick={() => onSelectStage("generation")}
+                onClick={() => onSelectStage("client")}
                 className="lg:col-span-3 p-4 rounded-xl bg-black border border-neutral-700 hover:border-white text-left space-y-1.5 transition group"
               >
                 <div className="flex items-center justify-between">
@@ -240,7 +240,7 @@ export const FrontPage: React.FC<FrontPageProps> = ({
 
               <button
                 type="button"
-                onClick={() => onSelectStage("generation")}
+                onClick={() => onSelectStage("api")}
                 className="lg:col-span-3 p-4 rounded-xl bg-black border border-neutral-700 hover:border-white text-left space-y-1.5 transition group"
               >
                 <div className="flex items-center justify-between">

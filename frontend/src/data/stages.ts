@@ -232,6 +232,66 @@ export const STAGES: Record<string, StageDetail> = {
       },
     ],
   },
+  client: {
+    id: "client",
+    stepNumber: "Client",
+    title: "React 18 + Vite UI",
+    subtitle: "Copilot Chat · Auth · Multi-Doc Scope & Native Viewer",
+    summary:
+      "The monochrome React frontend provides an interactive Copilot chat interface, real-time LangGraph trace inspector, JWT account authentication, multi-document scope selection, and an in-app native document viewer.",
+    howItWorks: [
+      "Authenticates users via /api/auth/login and /api/auth/register, persisting the JWT Bearer token in localStorage.",
+      "Lets signed-in users upload files, select specific documents or all docs in the Docs bar, and delete files at will.",
+      "Renders native PDFs via authenticated Blob URLs in an iframe, formatted Markdown with GFM, and syntax-preserved code blocks.",
+      "Consumes Server-Sent Events (SSE) from /api/chat/stream to render live pipeline node transitions and streaming tokens.",
+    ],
+    technicalSpecs: [
+      { label: "Framework", value: "React 18 + TypeScript + Vite" },
+      { label: "Styling", value: "Tailwind CSS (Monochrome UI)" },
+      { label: "Streaming", value: "Fetch ReadableStream SSE parser" },
+      { label: "Document Viewer", value: "PDF iframe + ReactMarkdown + Chunks view" },
+    ],
+    triggerConditions: [
+      "Runs in the browser (localhost:5173 in dev, Vercel in production) and communicates with FastAPI over /api/*.",
+    ],
+    examples: [
+      {
+        prompt: "Summarize the key architecture decisions in my uploaded docs.",
+        reason: "Streams tokens and live LangGraph trace steps while scoping retrieval to your selected documents.",
+        outcome: "Displays inline [1], [2] citations with one-click native document preview.",
+      },
+    ],
+  },
+  api: {
+    id: "api",
+    stepNumber: "API",
+    title: "FastAPI + Uvicorn",
+    subtitle: "Async REST, JWT Auth, Rate Limiting & SSE Streaming",
+    summary:
+      "The FastAPI backend serves authenticated document management, async ingestion queuing, per-IP rate limiting, Redis response caching, and SSE streaming for the LangGraph RAG pipeline.",
+    howItWorks: [
+      "Validates JWT Bearer tokens on /api/ingest, /api/documents/*, and /api/auth/me, isolating all data by user_id.",
+      "Enforces sliding-window per-IP rate limits on /api/chat, /api/chat/stream, and /api/ingest.",
+      "Enqueues document ingestion jobs into Redis/arq (with automatic inline background fallback if Redis is unavailable).",
+      "Streams LangGraph trace events and answer tokens over EventSourceResponse (/api/chat/stream).",
+    ],
+    technicalSpecs: [
+      { label: "Server", value: "FastAPI + Uvicorn (Python 3.12)" },
+      { label: "Auth", value: "HS256 JWT (PyJWT) + scrypt password hashing" },
+      { label: "Endpoints", value: "/api/auth/*, /api/documents/*, /api/ingest, /api/chat/stream" },
+      { label: "Auto Cleanup", value: "3-day MongoDB TTL on last_accessed_at" },
+    ],
+    triggerConditions: [
+      "Handles all HTTP and SSE requests from the frontend or external API clients.",
+    ],
+    examples: [
+      {
+        prompt: "What are the latest CVEs affecting Redis 7.2?",
+        reason: "Routes through FastAPI's /api/chat/stream endpoint into LangGraph (and works even for guest users via Web Search).",
+        outcome: "Streams cited web results and records latency metrics in MongoDB audit logs.",
+      },
+    ],
+  },
 };
 
 export const STAGE_ORDER = [

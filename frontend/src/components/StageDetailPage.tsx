@@ -54,7 +54,11 @@ export const StageDetailPage: React.FC<StageDetailPageProps> = ({
         {/* Stage Header */}
         <section className="space-y-4">
           <div className="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-neutral-950 border border-neutral-700 text-xs font-semibold text-white">
-            <span>Stage {stage.stepNumber}</span>
+            <span>
+              {stage.stepNumber === "Client" || stage.stepNumber === "API"
+                ? stage.stepNumber
+                : `Stage ${stage.stepNumber}`}
+            </span>
             <span className="text-neutral-500">·</span>
             <span className="text-neutral-300 font-normal">{stage.subtitle}</span>
           </div>
