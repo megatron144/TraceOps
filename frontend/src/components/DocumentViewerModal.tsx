@@ -1,7 +1,7 @@
 import React, { useEffect, useMemo, useState } from "react";
 import ReactMarkdown from "react-markdown";
 import remarkGfm from "remark-gfm";
-import { Check, ExternalLink, FileText, Loader2, Search, X } from "lucide-react";
+import { Check, ExternalLink, FileText, Loader2, Search, Trash2, X } from "lucide-react";
 import { DocumentContent } from "../types";
 
 interface DocumentViewerModalProps {
@@ -10,6 +10,7 @@ interface DocumentViewerModalProps {
   token: string | null;
   isSelected: boolean;
   onToggleSelect: (source: string) => void;
+  onDeleteDocument?: (source: string) => Promise<void> | void;
   onClose: () => void;
 }
 
@@ -19,6 +20,7 @@ export const DocumentViewerModal: React.FC<DocumentViewerModalProps> = ({
   token,
   isSelected,
   onToggleSelect,
+  onDeleteDocument,
   onClose,
 }) => {
   const [doc, setDoc] = useState<DocumentContent | null>(null);
@@ -163,6 +165,16 @@ export const DocumentViewerModal: React.FC<DocumentViewerModalProps> = ({
               {isSelected && <Check className="w-3.5 h-3.5" />}
               {isSelected ? "Selected for Chat" : "Select for Chat"}
             </button>
+            {onDeleteDocument && (
+              <button
+                onClick={() => onDeleteDocument(source)}
+                className="px-2.5 py-1.5 rounded-lg text-xs font-medium inline-flex items-center gap-1.5 border border-neutral-800 hover:border-red-800 text-neutral-300 hover:text-red-400 transition"
+                title={`Delete ${source}`}
+              >
+                <Trash2 className="w-3.5 h-3.5" />
+                Delete
+              </button>
+            )}
             <button
               onClick={onClose}
               className="p-1.5 rounded-lg text-neutral-400 hover:text-white hover:bg-neutral-900 transition"

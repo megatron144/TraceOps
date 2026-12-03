@@ -29,6 +29,7 @@ from app.models.schemas import (
     AuthResponse,
     ChatRequest,
     ChatResponse,
+    DeleteDocumentResponse,
     DocumentContentResponse,
     DocumentSummary,
     HealthResponse,
@@ -356,6 +357,24 @@ async def get_document_content(
     if not doc:
         raise HTTPException(status_code=404, detail=f"Document '{source}' not found.")
     return DocumentContentResponse(**doc)
+
+
+@router.delete("/documents/{source:path}", response_model=DeleteDocumentResponse)
+async def delete_document(
+    source: str,
+    current_user: Dict[str, str] = Depends(require_current_user),
+) -> DeleteDocumentResponse:
+    """Delete one of the signed-in user's documents (chunks + raw file) and clear their cache."""
+    user_id = current_user["user_id"]
+    counts = await mongo_manager.delete_document(source, user_id=user_id)
+    if counts["chunks_deleted"] == 0 and counts["raw_deleted"] == 0:
+        raise HTTPException(status_code=404, detail=f"Document '{source}' not found.")
+    await redis_manager.invalidate_user_cache(user_id)
+    return DeleteDocumentResponse(
+        source=source,
+        chunks_deleted=counts["chunks_deleted"],
+        raw_deleted=counts["raw_deleted"],
+    )
 
 
 @router.get("/audit", response_model=List[AuditRecord])

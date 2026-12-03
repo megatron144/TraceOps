@@ -15,6 +15,7 @@ import {
   Send,
   ShieldAlert,
   Sparkles,
+  Trash2,
   User,
   X,
   Zap,
@@ -30,6 +31,7 @@ interface ChatWindowProps {
   onClearSources: () => void;
   onRefreshDocuments: () => void;
   onViewDocument: (source: string) => void;
+  onDeleteDocument: (source: string) => Promise<void> | void;
   onSend: (query: string) => void;
   onSelectTrace: (msg: ChatMessage) => void;
 }
@@ -81,11 +83,13 @@ export const ChatWindow: React.FC<ChatWindowProps> = ({
   onClearSources,
   onRefreshDocuments,
   onViewDocument,
+  onDeleteDocument,
   onSend,
   onSelectTrace,
 }) => {
   const [input, setInput] = useState("");
   const [docsOpen, setDocsOpen] = useState(false);
+  const [deletingSource, setDeletingSource] = useState<string | null>(null);
   const endRef = useRef<HTMLDivElement | null>(null);
 
   useEffect(() => {
@@ -346,15 +350,33 @@ export const ChatWindow: React.FC<ChatWindowProps> = ({
                           </span>
                         </button>
 
-                        <button
-                          type="button"
-                          onClick={() => onViewDocument(doc.source)}
-                          className="px-2 py-1 rounded-md border border-neutral-800 hover:border-neutral-600 text-[11px] text-neutral-300 hover:text-white inline-flex items-center gap-1 shrink-0 transition"
-                          title={`View full ${doc.source}`}
-                        >
-                          <Eye className="w-3 h-3" />
-                          View
-                        </button>
+                        <div className="flex items-center gap-1.5 shrink-0">
+                          <button
+                            type="button"
+                            onClick={() => onViewDocument(doc.source)}
+                            className="px-2 py-1 rounded-md border border-neutral-800 hover:border-neutral-600 text-[11px] text-neutral-300 hover:text-white inline-flex items-center gap-1 transition"
+                            title={`View full ${doc.source}`}
+                          >
+                            <Eye className="w-3 h-3" />
+                            View
+                          </button>
+                          <button
+                            type="button"
+                            disabled={deletingSource === doc.source}
+                            onClick={async () => {
+                              setDeletingSource(doc.source);
+                              try {
+                                await onDeleteDocument(doc.source);
+                              } finally {
+                                setDeletingSource(null);
+                              }
+                            }}
+                            className="p-1.5 rounded-md border border-neutral-800 hover:border-red-800 text-neutral-400 hover:text-red-400 disabled:opacity-40 transition"
+                            title={`Delete ${doc.source}`}
+                          >
+                            <Trash2 className="w-3 h-3" />
+                          </button>
+                        </div>
                       </div>
                     );
                   })

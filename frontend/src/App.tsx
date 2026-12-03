@@ -100,6 +100,20 @@ export const App: React.FC = () => {
     );
   };
 
+  const handleDeleteDocument = async (source: string) => {
+    if (!token) return;
+    const res = await fetch(`${API_BASE}/api/documents/${encodeURIComponent(source)}`, {
+      method: "DELETE",
+      headers: { Authorization: `Bearer ${token}` },
+    });
+    if (!res.ok) return;
+    setDocuments((prev) => prev.filter((d) => d.source !== source));
+    setSelectedSources((prev) => prev.filter((s) => s !== source));
+    if (viewingSource === source) {
+      setViewingSource(null);
+    }
+  };
+
   const handleSend = async (query: string) => {
     const userMsg: ChatMessage = {
       id: `user-${Date.now()}`,
@@ -348,6 +362,7 @@ export const App: React.FC = () => {
               onClearSources={() => setSelectedSources([])}
               onRefreshDocuments={fetchDocuments}
               onViewDocument={(src) => setViewingSource(src)}
+              onDeleteDocument={handleDeleteDocument}
               onSend={handleSend}
               onSelectTrace={(msg) => {
                 setActiveTrace(msg.trace || []);
@@ -381,6 +396,7 @@ export const App: React.FC = () => {
         token={token}
         isSelected={viewingSource ? selectedSources.includes(viewingSource) : false}
         onToggleSelect={handleToggleSource}
+        onDeleteDocument={handleDeleteDocument}
         onClose={() => setViewingSource(null)}
       />
       <AuthModal

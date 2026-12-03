@@ -109,6 +109,12 @@ class DocumentContentResponse(BaseModel):
     full_text: str
 
 
+class DeleteDocumentResponse(BaseModel):
+    source: str
+    chunks_deleted: int
+    raw_deleted: int
+
+
 class RegisterRequest(BaseModel):
     email: str = Field(..., min_length=3, max_length=254)
     password: str = Field(..., min_length=6, max_length=128)

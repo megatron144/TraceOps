@@ -109,7 +109,29 @@ class MongoManager:
             await self.raw_documents_collection.create_index([("user_id", 1), ("source", 1)], unique=True)
             await self.users_collection.create_index("email", unique=True)
             await self.audit_collection.create_index("created_at")
-            logger.info("MongoDB standard indexes verified")
+
+            # Auto-expire unused documents after document_ttl_days (default 3 days)
+            ttl_seconds = max(1, get_settings().document_ttl_days) * 86400
+            for coll in (self.chunks_collection, self.raw_documents_collection):
+                try:
+                    await coll.create_index("last_accessed_at", expireAfterSeconds=ttl_seconds)
+                except PyMongoError:
+                    try:
+                        await coll.drop_index("last_accessed_at_1")
+                        await coll.create_index("last_accessed_at", expireAfterSeconds=ttl_seconds)
+                    except PyMongoError as ttl_exc:
+                        logger.warning("Could not update TTL index on %s: %s", coll.name, ttl_exc)
+
+            now = datetime.now(timezone.utc)
+            await self.chunks_collection.update_many(
+                {"last_accessed_at": {"$exists": False}},
+                {"$set": {"last_accessed_at": now}},
+            )
+            await self.raw_documents_collection.update_many(
+                {"last_accessed_at": {"$exists": False}},
+                {"$set": {"last_accessed_at": now}},
+            )
+            logger.info("MongoDB standard & TTL (%ds) indexes verified", ttl_seconds)
         except PyMongoError as exc:
             logger.warning("Could not verify MongoDB indexes: %s", exc)
 
@@ -286,8 +308,11 @@ class MongoManager:
             entry = fused.setdefault(doc_id, {**doc, "_id": doc_id, "rrf_score": 0.0})
             entry["rrf_score"] += 1.0 / (rrf_k + rank)
 
-        ranked = sorted(fused.values(), key=lambda x: x["rrf_score"], reverse=True)
-        return ranked[:top_k]
+        ranked = sorted(fused.values(), key=lambda x: x["rrf_score"], reverse=True)[:top_k]
+        touched_sources = list({d["source"] for d in ranked if d.get("source")})
+        if touched_sources:
+            await self.touch_documents(touched_sources, user_id)
+        return ranked
 
     async def _local_keyword_fallback(
         self,
@@ -343,6 +368,9 @@ class MongoManager:
             for idx, doc in enumerate(docs):
                 doc["_id"] = str(doc["_id"])
                 doc["rrf_score"] = 1.0 / (60 + idx + 1)
+            touched_sources = list({d["source"] for d in docs if d.get("source")})
+            if touched_sources:
+                await self.touch_documents(touched_sources, user_id)
             return docs
         except PyMongoError as exc:
             logger.warning("Local keyword fallback failed: %s", exc)
@@ -391,6 +419,7 @@ class MongoManager:
         if source.lower().endswith(".md") or source.lower().endswith(".markdown"):
             content_type = "text/markdown; charset=utf-8"
         try:
+            now = datetime.now(timezone.utc)
             await self.raw_documents_collection.update_one(
                 {"user_id": user_id, "source": source},
                 {
@@ -400,13 +429,38 @@ class MongoManager:
                         "content_type": content_type,
                         "size_bytes": len(content_bytes),
                         "data": Binary(content_bytes),
-                        "updated_at": datetime.now(timezone.utc),
+                        "updated_at": now,
+                        "last_accessed_at": now,
                     }
                 },
                 upsert=True,
             )
         except PyMongoError as exc:
             logger.warning("Failed to store raw document for %s: %s", source, exc)
+
+    async def touch_documents(self, sources: List[str], user_id: str) -> None:
+        """Reset the 3-day inactivity TTL for documents that were just viewed or queried."""
+        if not sources or not user_id:
+            return
+        now = datetime.now(timezone.utc)
+        filt = {"user_id": user_id, "source": {"$in": sources}}
+        try:
+            await self.chunks_collection.update_many(filt, {"$set": {"last_accessed_at": now}})
+            await self.raw_documents_collection.update_many(filt, {"$set": {"last_accessed_at": now}})
+        except PyMongoError as exc:
+            logger.warning("Failed to update last_accessed_at: %s", exc)
+
+    async def delete_document(self, source: str, user_id: str) -> Dict[str, int]:
+        """Permanently delete a user's document chunks and raw file from MongoDB."""
+        if not source or not user_id:
+            return {"chunks_deleted": 0, "raw_deleted": 0}
+        filt = {"user_id": user_id, "source": source}
+        chunks_res = await self.chunks_collection.delete_many(filt)
+        raw_res = await self.raw_documents_collection.delete_many(filt)
+        return {
+            "chunks_deleted": int(chunks_res.deleted_count),
+            "raw_deleted": int(raw_res.deleted_count),
+        }
 
     async def get_raw_document(
         self, source: str, user_id: Optional[str] = None
@@ -420,6 +474,7 @@ class MongoManager:
             )
             if not doc:
                 return None
+            await self.touch_documents([source], user_id)
             return {
                 "source": doc["source"],
                 "content_type": doc.get("content_type", "application/octet-stream"),
@@ -445,6 +500,7 @@ class MongoManager:
             docs = await cursor.to_list(length=1000)
             if not docs:
                 return None
+            await self.touch_documents([source], user_id)
             raw_meta = await self.raw_documents_collection.find_one(
                 {"user_id": user_id, "source": source}, {"_id": 0, "content_type": 1}
             )

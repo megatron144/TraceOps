@@ -84,6 +84,7 @@ async def process_ingestion_job(
                         "metadata": chunk.metadata,
                         "embedding": vector,
                         "created_at": now,
+                        "last_accessed_at": now,
                     }
                 )
             inserted = await mongo_manager.upsert_chunks(docs)

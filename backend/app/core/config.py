@@ -99,6 +99,7 @@ class Settings(BaseSettings):
     chunk_overlap: int = 120
     rate_limit_chat_per_minute: int = 20
     rate_limit_ingest_per_minute: int = 10
+    document_ttl_days: int = 3
 
     # Authentication (JWT)
     jwt_secret_key: str = "traceops-dev-secret-change-in-production"

@@ -58,7 +58,7 @@ class RedisManager:
         owner = user_id or "guest"
         normalized = f"{owner}::{query.strip().lower()}::{scope}"
         digest = hashlib.sha256(normalized.encode("utf-8")).hexdigest()
-        return f"opsgraph:cache:{digest}"
+        return f"opsgraph:cache:{owner}:{digest}"
 
     async def get_cached_response(
         self,
@@ -90,6 +90,18 @@ class RedisManager:
             await client.setex(key, settings.cache_ttl_seconds, json.dumps(payload))
         except RedisError as exc:
             logger.warning("Redis cache set failed: %s", exc)
+
+    async def invalidate_user_cache(self, user_id: str) -> None:
+        """Delete cached chat responses for a user after document deletion."""
+        if not user_id:
+            return
+        try:
+            client = await self.connect()
+            keys = [k async for k in client.scan_iter(match=f"opsgraph:cache:{user_id}:*")]
+            if keys:
+                await client.delete(*keys)
+        except RedisError as exc:
+            logger.warning("Redis cache invalidation failed: %s", exc)
 
     async def set_job_status(self, job_id: str, data: Dict[str, Any]) -> None:
         payload = {**data, "updated_at": datetime.now(timezone.utc).isoformat()}

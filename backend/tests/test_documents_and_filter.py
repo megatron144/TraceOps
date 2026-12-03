@@ -1,8 +1,9 @@
 from fastapi.testclient import TestClient
 
 from app.core.auth import create_access_token
+from app.core.config import Settings
 from app.db.mongo import _build_source_clause, mongo_manager
-from app.db.redis_client import RedisManager
+from app.db.redis_client import RedisManager, redis_manager
 from app.main import app
 
 
@@ -106,3 +107,46 @@ def test_documents_endpoints(monkeypatch):
 
     missing_res = client.get("/api/documents/missing.pdf/content", headers=headers)
     assert missing_res.status_code == 404
+
+
+def test_delete_document_and_ttl_setting(monkeypatch):
+    deleted_calls = []
+    invalidated_users = []
+
+    async def fake_delete_document(source: str, user_id: str):
+        deleted_calls.append((source, user_id))
+        if user_id == "user-123" and source == "notes.md":
+            return {"chunks_deleted": 4, "raw_deleted": 1}
+        return {"chunks_deleted": 0, "raw_deleted": 0}
+
+    async def fake_invalidate_user_cache(user_id: str):
+        invalidated_users.append(user_id)
+
+    monkeypatch.setattr(mongo_manager, "delete_document", fake_delete_document)
+    monkeypatch.setattr(redis_manager, "invalidate_user_cache", fake_invalidate_user_cache)
+
+    client = TestClient(app)
+    token = create_access_token("user-123", "user@example.com", "Test User")
+    other_token = create_access_token("user-999", "other@example.com", "Other User")
+
+    # Guest cannot delete
+    assert client.delete("/api/documents/notes.md").status_code == 401
+
+    # Another user gets 404
+    assert (
+        client.delete(
+            "/api/documents/notes.md", headers={"Authorization": f"Bearer {other_token}"}
+        ).status_code
+        == 404
+    )
+
+    # Owner deletes successfully and invalidates cache
+    res = client.delete(
+        "/api/documents/notes.md", headers={"Authorization": f"Bearer {token}"}
+    )
+    assert res.status_code == 200
+    assert res.json() == {"source": "notes.md", "chunks_deleted": 4, "raw_deleted": 1}
+    assert invalidated_users == ["user-123"]
+
+    # Default TTL is 3 days
+    assert Settings(_env_file=None).document_ttl_days == 3
