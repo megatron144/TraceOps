@@ -15,7 +15,8 @@ jobs:
       - name: Lint backend (Ruff)
         uses: astral-sh/ruff-action@v4.1.0
         with:
-          args: check ./backend
+          args: check --config ./backend/pyproject.toml
+          src: ./backend
 
       - name: Set up Node.js
         uses: actions/setup-node@v7
