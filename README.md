@@ -131,3 +131,25 @@ cd backend
 cd backend
 python eval/benchmark.py --dataset eval/sample_dataset.json
 ```
+
+---
+
+## CI/CD & Self-Hosted Deployment
+
+TraceOps uses separate GitHub Actions workflows for continuous integration and continuous deployment:
+
+1. **CI (`.github/workflows/ci.yml`)** — runs on `push` and `pull_request` to `main`:
+   - **`backend-test`** (`ubuntu-latest`): Sets up Python 3.12, lints with `ruff check .`, and runs `pytest tests`.
+   - **`frontend-test`** (`ubuntu-latest`): Sets up Node.js 20, runs `npm ci`, optional lint, and `npm run build`.
+   - **`build-and-push`** (`ubuntu-24.04-arm`, `main` pushes only): Builds native `linux/arm64` images for `backend` and `frontend` (no QEMU emulation) and pushes `:latest` and `:<commit-sha>` tags to Docker Hub.
+
+2. **CD (`.github/workflows/cd.yml`)** — runs on `self-hosted` after `TraceOps CI` completes successfully on `main` (or manually via `workflow_dispatch`):
+   - Ensures `.env` exists (falls back to `.env.example` if missing).
+   - Pulls the latest images and restarts the stack with `docker compose pull && docker compose up -d`.
+
+### Required GitHub Repository Configuration
+- **Variables:** `DOCKERHUB_USERNAME`
+- **Secrets:** `DOCKERHUB_TOKEN`
+
+### Verification
+Verify that `traceops-redis`, `traceops-api`, `traceops-worker`, and `traceops-frontend` are running (`docker compose ps`), then open `http://<HOST_IP>:3000` in your browser.
