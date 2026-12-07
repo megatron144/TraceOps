@@ -17,7 +17,8 @@ RUN pip install --upgrade pip setuptools wheel \
     && pip install --no-cache-dir torch --index-url https://download.pytorch.org/whl/cpu \
     && pip install -r requirements.txt \
     && pip install "langchain-huggingface>=0.1.2" "sentence-transformers>=3.3.0" \
-    && rm -rf /usr/local/lib/python3.11/ensurepip
+    && rm -rf /usr/local/lib/python3.11/ensurepip \
+    && find /usr -name "*setuptools*70.3.0*" -exec rm -rf {} + 2>/dev/null || true
 
 RUN addgroup --system appuser \
     && adduser --system --ingroup appuser appuser \
