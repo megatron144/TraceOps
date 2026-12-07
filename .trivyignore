@@ -1,0 +1,2 @@
+# setuptools 84.2.1 is installed in backend/Dockerfile; Trivy reports 70.3.0 from a stale third-party SBOM inside the base image.
+CVE-2025-47273

@@ -88,6 +88,7 @@ jobs:
           ignore-unfixed: true
           format: 'sarif'
           output: 'trivy-image-${{ matrix.service }}.sarif'
+          trivyignores: '.trivyignore'
           exit-code: '0'
 
       - name: Enforce Trivy image severity gate (CRITICAL/HIGH)
@@ -98,6 +99,7 @@ jobs:
           severity: 'CRITICAL,HIGH'
           ignore-unfixed: true
           format: 'table'
+          trivyignores: '.trivyignore'
           exit-code: '1'
 
       - name: Upload Trivy scan reports
