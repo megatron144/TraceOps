@@ -1,12 +1,8 @@
+# Continuous Integration: runs backend/frontend tests, code-quality checks, and builds native ARM64 images on main.
 name: TraceOps CI
 
 on:
-  push:
-    branches:
-      - main
-  pull_request:
-    branches:
-      - main
+  workflow_dispatch:
 
 jobs:
   backend-test:
@@ -29,13 +25,19 @@ jobs:
           python -m pip install --upgrade pip
           pip install -r backend/requirements.txt -r backend/requirements-dev.txt
 
-      - name: Lint backend (Ruff)
-        working-directory: ./backend
-        run: ruff check .
-
       - name: Run backend tests (pytest)
         working-directory: ./backend
-        run: pytest tests
+        run: |
+          set -o pipefail
+          pytest tests 2>&1 | tee pytest-report.txt
+
+      - name: Upload backend test report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: backend-pytest-report
+          path: backend/pytest-report.txt
+          if-no-files-found: ignore
 
   frontend-test:
     runs-on: ubuntu-latest
@@ -53,15 +55,31 @@ jobs:
       - name: Install frontend dependencies
         run: npm ci --prefix frontend
 
-      - name: Lint frontend (if configured)
-        run: npm run lint --prefix frontend --if-present
-
       - name: Build frontend
-        run: npm run build --prefix frontend
+        run: |
+          set -o pipefail
+          npm run build --prefix frontend 2>&1 | tee frontend-build.log
 
+      - name: Upload frontend build log
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: frontend-build-log
+          path: frontend-build.log
+          if-no-files-found: ignore
+
+  # Calls reusable SAST + linting workflow
+  code-quality:
+    uses: ./.github/workflows/code-quality.yml
+    permissions:
+      contents: read
+      security-events: write
+      actions: read
+
+  # Build and push linux/arm64 Docker images natively (no QEMU emulation)
   build-and-push:
-    needs: [backend-test, frontend-test]
-    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    needs: [backend-test, frontend-test, code-quality]
+    if: (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && github.ref == 'refs/heads/main'
     runs-on: ubuntu-24.04-arm
     strategy:
       fail-fast: false

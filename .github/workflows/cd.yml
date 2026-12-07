@@ -1,31 +1,35 @@
+# Continuous Deployment: manually triggered deploy to the self-hosted ARM64 host.
 name: TraceOps CD
 
 on:
-  workflow_run:
-    workflows: ["TraceOps CI"]
-    types:
-      - completed
-    branches:
-      - main
   workflow_dispatch:
 
 jobs:
   deploy:
-    if: >-
-      github.event_name == 'workflow_dispatch' ||
-      (github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.event == 'push')
     runs-on: self-hosted
     steps:
       - name: Checkout code
         uses: actions/checkout@v7
 
+      # Ensure .env exists before starting containers
       - name: Prepare .env file
         run: |
           if [ ! -f .env ]; then
             cp .env.example .env
           fi
 
+      # Pull latest images from Docker Hub and recreate containers
       - name: Deploy with Docker Compose
         env:
           DOCKERHUB_USERNAME: ${{ vars.DOCKERHUB_USERNAME }}
-        run: docker compose pull && docker compose up -d
+        run: |
+          set -o pipefail
+          (docker compose pull && docker compose up -d) 2>&1 | tee deploy.log
+
+      - name: Upload deployment log
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: cd-deploy-log
+          path: deploy.log
+          if-no-files-found: ignore

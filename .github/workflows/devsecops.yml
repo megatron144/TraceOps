@@ -1,0 +1,53 @@
+# End-to-End DevSecOps Pipeline: orchestrates SAST, secret screening, dependency, Sonar, Docker, and DAST scans on push to main.
+name: TraceOps DevSecOps Pipeline
+
+on:
+  push:
+    branches:
+      - main
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  security-events: write
+  actions: read
+  pull-requests: read
+
+jobs:
+  # Stage 1: SAST and linting
+  code-quality:
+    uses: ./.github/workflows/code-quality.yml
+    permissions:
+      contents: read
+      security-events: write
+      actions: read
+
+  # Stage 2: Secret & dependency checks (after code-quality)
+  secret-screening:
+    needs: [code-quality]
+    uses: ./.github/workflows/secret-screening.yml
+
+  dependency-scans:
+    needs: [code-quality]
+    uses: ./.github/workflows/dependency-scans.yml
+    permissions:
+      contents: read
+      pull-requests: read
+
+  # Stage 3: Coverage & container image scans
+  sonar-scan:
+    needs: [secret-screening, dependency-scans]
+    uses: ./.github/workflows/sonar-scan.yml
+    secrets: inherit
+
+  docker-scans:
+    needs: [secret-screening, dependency-scans]
+    uses: ./.github/workflows/docker-scans.yml
+    permissions:
+      contents: read
+      security-events: write
+
+  # Stage 4: Dynamic OWASP Top 10 scan against running app
+  dast:
+    needs: [sonar-scan, docker-scans]
+    uses: ./.github/workflows/dast.yml

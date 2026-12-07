@@ -1,0 +1,61 @@
+# SonarQube / SonarCloud: generates pytest coverage and runs static quality/security analysis.
+name: TraceOps SonarQube Scan
+
+on:
+  workflow_call:
+
+permissions:
+  contents: read
+
+jobs:
+  sonar-scan:
+    name: SonarQube / SonarCloud Analysis
+    runs-on: ubuntu-latest
+    env:
+      SONAR_TOKEN: ${{ secrets.SONAR_TOKEN }}
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+
+      - name: Set up Python 3.12
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+          cache: 'pip'
+          cache-dependency-path: |
+            backend/requirements.txt
+            backend/requirements-dev.txt
+
+      - name: Install backend dependencies & pytest-cov
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r backend/requirements.txt -r backend/requirements-dev.txt pytest-cov
+
+      - name: Run pytest with coverage
+        working-directory: ./backend
+        run: pytest tests --cov=app --cov-report=xml:coverage.xml
+
+      # Upload coverage and source analysis to SonarCloud / SonarQube
+      - name: Run SonarQube / SonarCloud Scan
+        uses: SonarSource/sonarqube-scan-action@v4
+        env:
+          SONAR_HOST_URL: ${{ vars.SONAR_HOST_URL || 'https://sonarcloud.io' }}
+        with:
+          args: >
+            -Dsonar.projectKey=${{ vars.SONAR_PROJECT_KEY }}
+            -Dsonar.organization=${{ vars.SONAR_ORGANIZATION }}
+            -Dsonar.sources=backend/app,frontend/src
+            -Dsonar.tests=backend/tests
+            -Dsonar.python.coverage.reportPaths=backend/coverage.xml
+
+      - name: Upload coverage and Sonar reports
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: sonar-coverage-report
+          path: |
+            backend/coverage.xml
+            .scannerwork/report-task.txt
+          if-no-files-found: ignore

@@ -1,0 +1,120 @@
+# SAST & Linting: runs CodeQL, Bandit, Ruff, and frontend lint (reusable via workflow_call).
+name: TraceOps Code Quality (SAST)
+
+on:
+  workflow_call:
+
+jobs:
+  # Deep semantic SAST for Python and JS/TS
+  codeql:
+    name: CodeQL (${{ matrix.language }})
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        language: ['python', 'javascript-typescript']
+
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v7
+
+      - name: Initialize CodeQL
+        uses: github/codeql-action/init@v3
+        with:
+          languages: ${{ matrix.language }}
+
+      - name: Autobuild
+        uses: github/codeql-action/autobuild@v3
+
+      - name: Perform CodeQL Analysis
+        uses: github/codeql-action/analyze@v3
+        with:
+          category: "/language:${{ matrix.language }}"
+
+  # Python security linter (fails on medium/high severity)
+  bandit:
+    name: Bandit Python SAST
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v7
+
+      - name: Set up Python 3.12
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      - name: Install Bandit
+        run: pip install bandit[sarif]
+
+      - name: Run Bandit SAST
+        run: bandit -r backend/app -ll -ii -f sarif -o bandit-results.sarif
+
+      - name: Upload Bandit report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: bandit-sast-report
+          path: bandit-results.sarif
+          if-no-files-found: ignore
+
+  # Python style and bug-pattern linter
+  backend-lint:
+    name: Backend Lint (Ruff)
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v7
+
+      - name: Set up Python 3.12
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      - name: Install Ruff
+        run: pip install ruff
+
+      - name: Lint backend (Ruff)
+        working-directory: ./backend
+        run: |
+          set -o pipefail
+          ruff check . 2>&1 | tee ruff-report.txt
+
+      - name: Upload Ruff lint report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: backend-ruff-report
+          path: backend/ruff-report.txt
+          if-no-files-found: ignore
+
+  # Frontend JS/TS linter (runs if lint script is defined)
+  frontend-lint:
+    name: Frontend Lint
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v7
+
+      - name: Set up Node.js 20
+        uses: actions/setup-node@v7
+        with:
+          node-version: '20'
+          cache: 'npm'
+          cache-dependency-path: frontend/package-lock.json
+
+      - name: Install frontend dependencies
+        run: npm ci --prefix frontend
+
+      - name: Lint frontend (if configured)
+        run: |
+          set -o pipefail
+          npm run lint --prefix frontend --if-present 2>&1 | tee frontend-lint-report.txt
+
+      - name: Upload frontend lint report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: frontend-lint-report
+          path: frontend-lint-report.txt
+          if-no-files-found: ignore

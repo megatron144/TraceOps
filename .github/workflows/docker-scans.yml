@@ -1,0 +1,94 @@
+# Container Security: lints Dockerfiles with Hadolint and scans built images with Trivy.
+name: TraceOps Docker Security Scans
+
+on:
+  workflow_call:
+permissions:
+  contents: read
+  security-events: write
+
+jobs:
+  # Lint Dockerfiles for security and best-practice issues
+  hadolint:
+    name: Hadolint Dockerfile Lint
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        dockerfile:
+          - ./backend/Dockerfile
+          - ./frontend/Dockerfile
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v7
+
+      - name: Lint ${{ matrix.dockerfile }}
+        uses: hadolint/hadolint-action@v3.1.0
+        with:
+          dockerfile: ${{ matrix.dockerfile }}
+          failure-threshold: error
+          output-file: hadolint-report.txt
+
+      - name: Upload Hadolint report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: hadolint-report-${{ strategy.job-index }}
+          path: hadolint-report.txt
+          if-no-files-found: ignore
+
+  # Scan Dockerfile configs and locally built images for CRITICAL/HIGH CVEs
+  trivy:
+    name: Trivy Scan (${{ matrix.service }})
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - service: backend
+            context: ./backend
+            dockerfile: ./backend/Dockerfile
+          - service: frontend
+            context: ./frontend
+            dockerfile: ./frontend/Dockerfile
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v7
+
+      - name: Scan Dockerfile & config with Trivy
+        uses: aquasecurity/trivy-action@0.28.0
+        with:
+          scan-type: 'config'
+          scan-ref: ${{ matrix.context }}
+          severity: 'CRITICAL,HIGH'
+          format: 'sarif'
+          output: 'trivy-config-${{ matrix.service }}.sarif'
+          exit-code: '1'
+
+      - name: Build ${{ matrix.service }} image for scanning
+        run: |
+          docker build \
+            -t traceops-${{ matrix.service }}:scan \
+            -f ${{ matrix.dockerfile }} \
+            ${{ matrix.context }}
+
+      - name: Scan ${{ matrix.service }} image with Trivy
+        uses: aquasecurity/trivy-action@0.28.0
+        with:
+          scan-type: 'image'
+          image-ref: 'traceops-${{ matrix.service }}:scan'
+          severity: 'CRITICAL,HIGH'
+          ignore-unfixed: true
+          format: 'sarif'
+          output: 'trivy-image-${{ matrix.service }}.sarif'
+          exit-code: '1'
+
+      - name: Upload Trivy scan reports
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: trivy-reports-${{ matrix.service }}
+          path: |
+            trivy-config-${{ matrix.service }}.sarif
+            trivy-image-${{ matrix.service }}.sarif
+          if-no-files-found: ignore
