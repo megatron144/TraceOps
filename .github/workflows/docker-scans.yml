@@ -55,14 +55,22 @@ jobs:
       - name: Checkout code
         uses: actions/checkout@v7
 
-      - name: Scan Dockerfile & config with Trivy
+      - name: Scan Dockerfile & config with Trivy (SARIF)
         uses: aquasecurity/trivy-action@v0.36.0
         with:
           scan-type: 'config'
           scan-ref: ${{ matrix.context }}
-          severity: 'CRITICAL,HIGH'
           format: 'sarif'
           output: 'trivy-config-${{ matrix.service }}.sarif'
+          exit-code: '0'
+
+      - name: Enforce Trivy config severity gate (CRITICAL/HIGH)
+        uses: aquasecurity/trivy-action@v0.36.0
+        with:
+          scan-type: 'config'
+          scan-ref: ${{ matrix.context }}
+          format: 'table'
+          severity: 'CRITICAL,HIGH'
           exit-code: '1'
 
       - name: Build ${{ matrix.service }} image for scanning
@@ -72,15 +80,24 @@ jobs:
             -f ${{ matrix.dockerfile }} \
             ${{ matrix.context }}
 
-      - name: Scan ${{ matrix.service }} image with Trivy
+      - name: Scan ${{ matrix.service }} image with Trivy (SARIF)
+        uses: aquasecurity/trivy-action@v0.36.0
+        with:
+          scan-type: 'image'
+          image-ref: 'traceops-${{ matrix.service }}:scan'
+          ignore-unfixed: true
+          format: 'sarif'
+          output: 'trivy-image-${{ matrix.service }}.sarif'
+          exit-code: '0'
+
+      - name: Enforce Trivy image severity gate (CRITICAL/HIGH)
         uses: aquasecurity/trivy-action@v0.36.0
         with:
           scan-type: 'image'
           image-ref: 'traceops-${{ matrix.service }}:scan'
           severity: 'CRITICAL,HIGH'
           ignore-unfixed: true
-          format: 'sarif'
-          output: 'trivy-image-${{ matrix.service }}.sarif'
+          format: 'table'
           exit-code: '1'
 
       - name: Upload Trivy scan reports
