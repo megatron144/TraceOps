@@ -4,7 +4,8 @@ WORKDIR /app
 
 ENV PYTHONDONTWRITEBYTECODE=1 \
     PYTHONUNBUFFERED=1 \
-    PIP_NO_CACHE_DIR=1
+    PIP_NO_CACHE_DIR=1 \
+    HF_HOME=/home/appuser/.cache/huggingface
 
 RUN apt-get update && apt-get install -y --no-install-recommends \
     build-essential \
@@ -17,7 +18,14 @@ RUN pip install --upgrade pip \
     && pip install -r requirements.txt \
     && pip install "langchain-huggingface>=0.1.2" "sentence-transformers>=3.3.0"
 
-COPY . .
+RUN addgroup --system appuser \
+    && adduser --system --ingroup appuser appuser \
+    && mkdir -p /home/appuser/.cache/huggingface \
+    && chown -R appuser:appuser /app /home/appuser
+
+COPY --chown=appuser:appuser . .
+
+USER appuser
 
 EXPOSE 8000
 

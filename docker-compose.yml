@@ -29,7 +29,7 @@ services:
       redis:
         condition: service_healthy
     volumes:
-      - hf_cache:/root/.cache/huggingface
+      - hf_cache:/home/appuser/.cache/huggingface
     command: uvicorn app.main:app --host 0.0.0.0 --port 8000
 
   worker:
@@ -46,7 +46,7 @@ services:
       redis:
         condition: service_healthy
     volumes:
-      - hf_cache:/root/.cache/huggingface
+      - hf_cache:/home/appuser/.cache/huggingface
     command: arq app.ingestion.worker.WorkerSettings
 
   frontend:
@@ -56,7 +56,7 @@ services:
       dockerfile: Dockerfile
     container_name: traceops-frontend
     ports:
-      - "3000:80"
+      - "3000:8080"
     depends_on:
       - api
 
