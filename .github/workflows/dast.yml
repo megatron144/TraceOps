@@ -72,12 +72,16 @@ jobs:
           exit 1
 
       - name: OWASP ZAP Baseline Scan (Frontend)
-        uses: zaproxy/action-baseline@v0.12.0
-        with:
-          target: ${{ github.event.inputs.target_url || 'http://localhost:3000' }}
-          artifact_name: 'zap-frontend-scan'
-          allow_issue_writing: false
-          fail_action: false
+        env:
+          TARGET_URL: ${{ github.event.inputs.target_url || 'http://localhost:3000' }}
+        run: |
+          mkdir -p zap-reports/frontend
+          chmod 777 zap-reports/frontend
+          docker run --rm \
+            -v "$PWD/zap-reports/frontend:/zap/wrk/:rw" \
+            --network=host \
+            ghcr.io/zaproxy/zaproxy:stable \
+            zap-baseline.py -t "$TARGET_URL" -J report_json.json -w report_md.md -r report_html.html || true
 
       - name: Upload OWASP ZAP frontend & stack logs
         if: always()
@@ -85,22 +89,23 @@ jobs:
         with:
           name: dast-zap-frontend-reports
           path: |
-            report_html.html
-            report_json.json
-            report_md.md
+            zap-reports/frontend/report_html.html
+            zap-reports/frontend/report_json.json
+            zap-reports/frontend/report_md.md
             /tmp/api.log
             /tmp/frontend.log
           if-no-files-found: ignore
 
       - name: OWASP ZAP API Scan (Backend OpenAPI)
         if: ${{ github.event.inputs.target_url == '' }}
-        uses: zaproxy/action-api-scan@v0.7.0
-        with:
-          target: 'http://localhost:8000/openapi.json'
-          format: openapi
-          artifact_name: 'zap-api-scan'
-          allow_issue_writing: false
-          fail_action: false
+        run: |
+          mkdir -p zap-reports/api
+          chmod 777 zap-reports/api
+          docker run --rm \
+            -v "$PWD/zap-reports/api:/zap/wrk/:rw" \
+            --network=host \
+            ghcr.io/zaproxy/zaproxy:stable \
+            zap-api-scan.py -t http://localhost:8000/openapi.json -f openapi -J report_json.json -w report_md.md -r report_html.html || true
 
       - name: Upload OWASP ZAP API & stack logs
         if: always()
@@ -108,9 +113,9 @@ jobs:
         with:
           name: dast-zap-api-reports
           path: |
-            report_html.html
-            report_json.json
-            report_md.md
+            zap-reports/api/report_html.html
+            zap-reports/api/report_json.json
+            zap-reports/api/report_md.md
             /tmp/api.log
             /tmp/frontend.log
           if-no-files-found: ignore
